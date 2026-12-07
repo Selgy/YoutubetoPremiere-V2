@@ -2,6 +2,7 @@ import os
 import subprocess
 import logging
 import yt_dlp  # Import yt_dlp directly
+import sites
 import re
 from flask import jsonify
 import sys
@@ -104,6 +105,12 @@ def clean_environment_path():
     logging.debug(f"PATH length: {len(current_path)} -> {len(cleaned_path)} characters")
     
     return cleaned_path
+from high_res import (
+    ensure_avc1,
+    high_res_video_selector,
+    pick_high_res_format,
+    wants_high_res,
+)
 from utils import (
     play_notification_sound,
     get_default_download_path,
@@ -136,6 +143,12 @@ def set_emit_function(emit_function):
     global _emit_to_client_type
     _emit_to_client_type = emit_function
 
+# Below this speed for 3 s, yt-dlp treats the URL as throttled. Throttled
+# YouTube URLs ran at ~65 KB/s while fresh ones run at 10+ MB/s; kept low so
+# a slow start on a high-latency line is not mistaken for throttling.
+THROTTLED_RATE_LIMIT = 100_000  # bytes/s
+
+
 def is_retryable_download_error(error):
     """True when a download failure is worth retrying with another player client.
 
@@ -159,6 +172,13 @@ def is_retryable_download_error(error):
         # yt-dlp's external ffmpeg downloader reports the 403 as an exit code
         # ("ffmpeg exited with code 3436169992"), which used to be fatal.
         'ffmpeg exited with code',
+        # A throttled URL (~65 KB/s) that YouTube then cuts off, or yt-dlp's
+        # own ThrottledDownload: a fresh URL is usually full speed.
+        # Not timeouts: when the network is down every fallback would time out
+        # again, delaying the error by minutes.
+        'connection broken', 'connectionreseterror', 'connection reset',
+        'incompleteread',
+        'throttle',
     ))
 
 
@@ -1634,7 +1654,20 @@ def handle_video_url(video_url, download_type, current_download, socketio, setti
 
         logging.info(f"Processing {download_type} request for {video_url}")
         logging.info(f"Settings: resolution={resolution}, download_path={download_path}, download_mp3={download_mp3}")
-        
+
+        # TikTok, Instagram, X, Dailymotion: their own short pipeline (site_download.py)
+        if not sites.is_youtube_url(video_url):
+            if download_type == 'clip':
+                return {"error": "Les clips ne sont disponibles que sur YouTube."}
+            from site_download import download_from_site
+            result = download_from_site(
+                video_url, 'audio' if download_type == 'audio' else 'full', download_path,
+                ffmpeg_path, socketio, settings, current_download=current_download,
+                cookies=cookies, user_agent=user_agent, resolution=resolution)
+            if result.get('path'):
+                return {"success": True, "path": result['path']}
+            return {"error": result.get('error') or "Download failed"}
+
         if download_type == 'audio':
             # Process audio download
             result = download_audio(
@@ -1738,6 +1771,36 @@ def sanitize_resolution(resolution):
         # Default to 1080 if conversion fails
         return 1080
 
+_http_chunk_args_cache = {}
+
+
+def ffmpeg_http_chunk_args(ffmpeg_path):
+    """Input options making FFmpeg fetch googlevideo URLs in bounded chunks.
+
+    FFmpeg normally reads an HTTP input as one open-ended range request
+    (`Range: bytes=0-`), and YouTube throttles those hard: measured on the
+    same URL, 0.8 MB/s open-ended vs 8 MB/s in 2 MB requests - which is how
+    yt-dlp downloads. A 6 s clip went from timing out after 90 s to 0.4 s
+    (1080p AVC1) and 0.6 s (4K VP9) with -request_size. Older FFmpeg builds
+    reject the option, so it is only used when this build advertises it.
+    """
+    if ffmpeg_path in _http_chunk_args_cache:
+        return _http_chunk_args_cache[ffmpeg_path]
+    args = []
+    try:
+        r = subprocess.run([ffmpeg_path, '-hide_banner', '-h', 'protocol=https'],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace',
+                           timeout=15,
+                           creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0)
+        if 'request_size' in (r.stdout or ''):
+            args = ['-request_size', '2000000', '-multiple_requests', '1']
+    except Exception as e:
+        logging.debug(f"Could not probe ffmpeg http options: {e}")
+    logging.info(f"[DIRECT-FFmpeg] Chunked HTTP reads: {'on' if args else 'not supported by this ffmpeg'}")
+    _http_chunk_args_cache[ffmpeg_path] = args
+    return args
+
+
 def _pick_audio_format(candidates, preferred_language):
     """Choose the audio track, honouring the user's language preference.
 
@@ -1749,6 +1812,11 @@ def _pick_audio_format(candidates, preferred_language):
     """
     if not candidates:
         return None
+
+    # '-drc' variants are YouTube's dynamic-range-compressed copies (squashed
+    # loudness, for phone speakers); keep the untouched track when there is one.
+    candidates = [f for f in candidates
+                  if not str(f.get('format_id', '')).endswith('-drc')] or candidates
 
     def is_original(f):
         return (f.get('language_preference') or -1) >= 10
@@ -1774,6 +1842,31 @@ def _pick_audio_format(candidates, preferred_language):
             pool = originals
 
     return max(pool, key=lambda f: f.get('abr') or f.get('tbr') or 0)
+
+
+# Longer waits are left to yt-dlp's own downloader (the fallback strategies).
+MAX_AVAILABLE_AT_WAIT = 30
+
+
+def _wait_until_available(fmts, is_cancelled=None, now=time.time, sleep=time.sleep):
+    """Sleep until every format's 'available_at' has passed.
+
+    Returns False when the wait is too long or the clip is cancelled meanwhile.
+    """
+    available_at = max((f.get('available_at') or 0) for f in fmts if f) if any(fmts) else 0
+    wait = available_at - now()
+    if wait <= 0:
+        return True
+    if wait > MAX_AVAILABLE_AT_WAIT:
+        logging.info(f"[DIRECT-FFmpeg] Stream URLs usable in {wait:.0f}s - leaving it to yt-dlp")
+        return False
+    logging.info(f"[DIRECT-FFmpeg] Waiting {wait:.1f}s for the stream URLs to become usable (available_at)")
+    deadline = now() + wait + 0.5
+    while now() < deadline:
+        if is_cancelled and is_cancelled():
+            return False
+        sleep(min(0.25, max(0.0, deadline - now())))
+    return True
 
 
 def _try_direct_ffmpeg_clip(video_info, target_height, clip_start, clip_end,
@@ -1809,9 +1902,18 @@ def _try_direct_ffmpeg_clip(video_info, target_height, clip_start, clip_end,
     avc1_video = [f for f in video_only
                   if 'avc' in str(f.get('vcodec', '')).lower()
                   and (f.get('height', 0) or 0) <= target_height]
-    avc1_video.sort(key=lambda f: f.get('height', 0) or 0, reverse=True)
+    # Same height: plain https first (HLS ids such as 312 come second); the
+    # chunked-read fix below was measured on https streams.
+    avc1_video.sort(key=lambda f: (f.get('height', 0) or 0, f.get('protocol') == 'https'), reverse=True)
 
-    if not avc1_video:
+    # Above 1080p only VP9/AV1 exist; this path always re-encodes to H.264, so
+    # the high-res stream can be used directly. None when the video tops out at
+    # 1080p, in which case the AVC1 choice below applies unchanged.
+    high_res_fmt = pick_high_res_format(formats, target_height) if wants_high_res(target_height) else None
+
+    if high_res_fmt:
+        video_fmt = high_res_fmt
+    elif not avc1_video:
         fallback = [f for f in video_only if (f.get('height', 0) or 0) <= target_height]
         fallback.sort(key=lambda f: f.get('height', 0) or 0, reverse=True)
         if not fallback:
@@ -1888,13 +1990,20 @@ def _try_direct_ffmpeg_clip(video_info, target_height, clip_start, clip_end,
     hdr = _ffmpeg_headers(video_fmt)
     audio_hdr = _ffmpeg_headers(audio_fmt) if audio_fmt else hdr
 
+    # Since yt-dlp 2026.10.x, YouTube stream URLs carry 'available_at': they
+    # answer 403 until then (about 5 s after extraction). yt-dlp's downloader
+    # sleeps until that moment; ffmpeg does not, so wait here.
+    if not _wait_until_available([video_fmt, audio_fmt], lambda: bool(is_cancelled and is_cancelled[0])):
+        return False
+
     ss  = f'{clip_start:.3f}'
     dur = f'{clip_duration:.3f}'
 
     cmd = [ffmpeg_path, '-y', '-hide_banner', '-loglevel', 'warning']
     # Input 0: video — seek BEFORE -i so FFmpeg sends an HTTP Range request
     # (only the bytes for the clip are downloaded, not the whole file).
-    cmd += ['-headers', hdr, '-ss', ss, '-i', video_url_direct]
+    chunk = ffmpeg_http_chunk_args(ffmpeg_path)
+    cmd += ['-headers', hdr] + chunk + ['-ss', ss, '-i', video_url_direct]
 
     # Re-encode the video instead of copying it. With -c:v copy the clip can
     # only begin on the nearest preceding keyframe, so the video gets a
@@ -1912,7 +2021,7 @@ def _try_direct_ffmpeg_clip(video_info, target_height, clip_start, clip_end,
         # Input 1: audio — same seek before -i (also strip range= param).
         # Audio has no keyframes, so its input seek is already frame-accurate;
         # copy it to avoid a needless quality loss.
-        cmd += ['-headers', audio_hdr, '-ss', ss, '-i', _strip_range_param(audio_fmt['url'])]
+        cmd += ['-headers', audio_hdr] + chunk + ['-ss', ss, '-i', _strip_range_param(audio_fmt['url'])]
         cmd += ['-t', dur, '-map', '0:v:0', '-map', '1:a:0',
                 *venc, '-c:a', 'copy',
                 '-avoid_negative_ts', 'make_zero',
@@ -2319,6 +2428,10 @@ def download_and_process_clip(video_url, resolution, download_path, clip_start, 
                         format_str = '/'.join([f"{fid}+bestaudio[ext=m4a]/{fid}+bestaudio" for fid in format_ids])
                         logging.info(f"[CLIP FORMAT] Using DASH AVC1 format IDs with audio merge: {format_ids}")
         
+        if wants_high_res(sanitized_resolution):
+            format_str = high_res_video_selector(sanitized_resolution) + '/' + format_str
+            logging.info(f"[HIGH-RES] Clip at {sanitized_resolution}p: high-res stream first, AVC1 as fallback")
+
         # Configure yt-dlp options based on what worked for extraction
         if use_cookies_for_download:
             ydl_opts = get_robust_ydl_options(ffmpeg_path, cookies_file=cookies_file, user_agent=user_agent)
@@ -2453,6 +2566,8 @@ def download_and_process_clip(video_url, resolution, download_path, clip_start, 
                     except Exception: pass
 
             _vid_only_fmt = (
+                (high_res_video_selector(_target_h, with_audio=False) + '/'
+                 if wants_high_res(_target_h) else '') +
                 f'bestvideo[height<={_target_h}][vcodec^=avc1][ext=mp4]/'
                 f'bestvideo[height<={_target_h}][vcodec^=avc1]/'
                 f'bestvideo[height<={_target_h}][vcodec*=avc]/'
@@ -2731,6 +2846,11 @@ def download_and_process_clip(video_url, resolution, download_path, clip_start, 
                 logging.error(f"[CLIP-COMPLETE] Downloaded file is too small ({file_size} bytes) — likely corrupt or incomplete. Skipping metadata and import.")
                 socketio.emit('download-failed', {'message': f'Le fichier téléchargé est vide ou corrompu ({file_size} octets). Essayez à nouveau.'})
                 return {"error": f"Downloaded clip is corrupt ({file_size} bytes)"}
+            # No-op unless >1080p was requested and the clip is not H.264
+            # (strategies 1 and 2 already re-encode to H.264; strategy 3 does not)
+            video_file_path = ensure_avc1(ffmpeg_path, video_file_path, sanitized_resolution,
+                                          socketio=socketio, current_download=current_download,
+                                          is_cancelled=lambda: is_cancelled[0])
             socketio.emit('percentage', {'percentage': '100% - Ajout métadonnées clip...'})
 
             # Add URL to metadata using hidden subprocess to prevent CMD popup
@@ -2805,6 +2925,62 @@ def get_unique_filename(base_path, filename, extension):
     
     return f"{filename}_{counter}.{extension}"
 
+def _finalize_full_download(actual_file, video_url, max_height, ffmpeg_path, socketio,
+                            settings, current_download, is_cancelled):
+    """Shared end of a full download: H.264 conversion when >1080p was asked,
+    URL metadata, then the import signal. Every download route must end here,
+    retries included, or Premiere never receives the file."""
+    # No-op unless >1080p was requested and the file is not H.264
+    actual_file = ensure_avc1(ffmpeg_path, actual_file, max_height, socketio=socketio,
+                              current_download=current_download, is_cancelled=is_cancelled)
+    logging.info(f"[METADATA] Starting metadata addition for: {actual_file}")
+    socketio.emit('percentage', {'percentage': '100% - Ajout métadonnées...'})
+
+    # Add URL to metadata
+    metadata_command = [
+        ffmpeg_path,  # Use the full path here
+        '-i', actual_file,
+        '-metadata', f'comment={video_url}',
+        '-codec', 'copy'
+    ] + get_ffmpeg_postprocessor_args() + [
+        f'{actual_file}_with_metadata.mp4'
+    ]
+    logging.info(f"[METADATA] Running FFmpeg command: {' '.join(metadata_command)}")
+
+    try:
+        # Use 5 minute timeout for metadata (should be quick with -codec copy)
+        run_hidden_subprocess(metadata_command, timeout=300, check=True)
+        os.replace(f'{actual_file}_with_metadata.mp4', actual_file)
+
+        logging.info(f"[COMPLETE] Video downloaded and processed: {actual_file}")
+        emit_import_video(socketio, {'path': actual_file, 'bin': settings.get('premiereBin', '')})
+        # Emit both formats to ensure compatibility
+        socketio.emit('download-complete', {'url': video_url, 'path': actual_file})  # Hyphenated format for Chrome extension
+        socketio.emit('complete', {'type': 'full', 'success': True, 'path': actual_file})  # Direct reset for Chrome button
+        logging.info("Import signal sent to Premiere Pro extension via SocketIO")
+
+        return actual_file
+    except subprocess.TimeoutExpired as e:
+        logging.error(f"[METADATA] FFmpeg metadata TIMEOUT after {e.timeout}s")
+        # Still return the file even if metadata failed
+        logging.info(f"[METADATA] Returning file without metadata due to timeout: {actual_file}")
+        emit_import_video(socketio, {'path': actual_file, 'bin': settings.get('premiereBin', '')})
+        socketio.emit('download-complete', {'url': video_url, 'path': actual_file})
+        socketio.emit('complete', {'type': 'full', 'success': True, 'path': actual_file})  # Direct reset for Chrome button
+        logging.info("Import signal sent to Premiere Pro extension via SocketIO")
+        return actual_file
+    except subprocess.CalledProcessError as e:
+        logging.error(f"[METADATA] Error adding metadata: {e}")
+        logging.error(f"[METADATA] FFmpeg stderr: {e.stderr if hasattr(e, 'stderr') else 'No stderr'}")
+        # Still return the file even if metadata failed
+        logging.info(f"[METADATA] Returning file without metadata: {actual_file}")
+        emit_import_video(socketio, {'path': actual_file, 'bin': settings.get('premiereBin', '')})
+        socketio.emit('download-complete', {'url': video_url, 'path': actual_file})
+        socketio.emit('complete', {'type': 'full', 'success': True, 'path': actual_file})  # Direct reset for Chrome button
+        logging.info("Import signal sent to Premiere Pro extension via SocketIO")
+        return actual_file
+
+
 def download_video(video_url, resolution, download_path, download_mp3, ffmpeg_path, socketio, settings, current_download, cookies=None, user_agent=None):
     # Clean up PATH environment variable to avoid conflicts
     clean_environment_path()
@@ -2826,6 +3002,7 @@ def download_video(video_url, resolution, download_path, download_mp3, ffmpeg_pa
         socketio.emit('download-failed', {'message': error_msg})
         return {"error": error_msg}
 
+    cookies_file = None
     try:
         import yt_dlp
 
@@ -2926,7 +3103,14 @@ def download_video(video_url, resolution, download_path, download_mp3, ffmpeg_pa
         max_height = int(resolution.replace("p", ""))
         
         format_options = []
-        
+
+        # Above 1080p YouTube has no AVC1: try the high-res VP9/AV1 stream first
+        # (converted to H.264 after download). When the video tops out at 1080p
+        # these all fail and the AVC1 chain below is used, with no conversion.
+        if wants_high_res(max_height):
+            format_options.append(high_res_video_selector(max_height))
+            logging.info(f"[HIGH-RES] {max_height}p requested: high-res stream first, AVC1 as fallback")
+
         # Priority: best video+audio at requested resolution
         if preferred_language != 'original':
             # Try language-specific first
@@ -3313,7 +3497,12 @@ def download_video(video_url, resolution, download_path, download_mp3, ffmpeg_pa
             'postprocessor_hooks': [lambda d: socketio.emit('percentage', {'percentage': '100%'}) if d['status'] == 'finished' else None],
             'outtmpl': {
                 'default': os.path.join(download_path, os.path.splitext(unique_filename)[0] + '.%(ext)s')
-            }
+            },
+            # First attempt only, and it must go through process_ie_result
+            # (never ydl.download) so ThrottledDownload escapes once. The
+            # fallbacks fetch fresh URLs without this limit: a genuinely slow
+            # line still finishes there instead of failing or looping.
+            'throttledratelimit': THROTTLED_RATE_LIMIT,
         })
         
         # Add browser cookies if that's what we're using (fallback when no cookies file)
@@ -3420,7 +3609,13 @@ def download_video(video_url, resolution, download_path, download_mp3, ffmpeg_pa
             logging.error(f"No AVC1 formats available! Available codecs: {set(f.get('vcodec', 'none') for f in video_formats)}")
             socketio.emit('download-failed', {'message': f"Aucun format AVC1 disponible pour cette vidéo. Codecs disponibles: {set(f.get('vcodec', 'none') for f in video_formats)}"})
             return None
-        
+
+        # The verified AVC1 IDs above replace the whole format string, so the
+        # high-res stream has to be put back in front of them.
+        if wants_high_res(resolution):
+            ydl_opts['format'] = high_res_video_selector(resolution) + '/' + ydl_opts['format']
+            logging.info(f"[HIGH-RES] Full download at {resolution}p: high-res stream first, verified AVC1 IDs as fallback")
+
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 current_download['ydl'] = ydl
@@ -3443,11 +3638,19 @@ def download_video(video_url, resolution, download_path, download_mp3, ffmpeg_pa
                     logging.info("[FIX-SABR] Using pre-extracted info dict to avoid SABR re-extraction (process_ie_result)")
                     ydl.process_ie_result(info.copy(), download=True)
                 else:
-                    ydl.download([video_url])
+                    # Extract, then download, instead of ydl.download(): the
+                    # latter wraps the download in yt-dlp's re-extraction loop,
+                    # so ThrottledDownload would retry forever on a slow line
+                    # instead of reaching the fallbacks below.
+                    fresh = ydl.extract_info(video_url, download=False)
+                    ydl.process_ie_result(fresh, download=True)
         except Exception as e:
             error_message = f"Error during video download: {str(e)}"
             logging.error(error_message)
-            socketio.emit('download-failed', {'message': error_message})
+            # A retryable error still has fallbacks below; the final failure is
+            # reported once at the end of download_video.
+            if not is_retryable_download_error(e):
+                socketio.emit('download-failed', {'message': error_message})
             raise e
                 
                 # Check for cancellation after download
@@ -3497,15 +3700,9 @@ def download_video(video_url, resolution, download_path, download_mp3, ffmpeg_pa
             raise e
         finally:
             current_download['ydl'] = None
-            current_download['cancel_callback'] = None
-            
-            # Clean up the cookies file after download (Windows only)
-            if sys.platform == 'win32' and cookies_file and os.path.exists(cookies_file):
-                try:
-                    os.remove(cookies_file)
-                    logging.info(f"[Windows] Cleaned up temporary cookies file: {cookies_file}")
-                except Exception as e:
-                    logging.debug(f"Could not remove cookies file: {e}")
+            # cancel_callback stays set: the H.264 conversion that follows must
+            # still be cancellable. Both are cleared at the end of download_video,
+            # and so is the cookies file, which the 403 fallbacks below still need.
 
         # Get the final path of the downloaded file
         final_path = output_path
@@ -3615,52 +3812,8 @@ def download_video(video_url, resolution, download_path, download_mp3, ffmpeg_pa
                             logging.warning(f"Could not move file to expected location: {e}")
 
         if actual_file and os.path.exists(actual_file):
-            logging.info(f"[METADATA] Starting metadata addition for: {actual_file}")
-            socketio.emit('percentage', {'percentage': '100% - Ajout métadonnées...'})
-            
-            # Add URL to metadata
-            metadata_command = [
-                ffmpeg_path,  # Use the full path here
-                '-i', actual_file,
-                '-metadata', f'comment={video_url}',
-                '-codec', 'copy'
-            ] + get_ffmpeg_postprocessor_args() + [
-                f'{actual_file}_with_metadata.mp4'
-            ]
-            logging.info(f"[METADATA] Running FFmpeg command: {' '.join(metadata_command)}")
-
-            try:
-                # Use 5 minute timeout for metadata (should be quick with -codec copy)
-                run_hidden_subprocess(metadata_command, timeout=300, check=True)
-                os.replace(f'{actual_file}_with_metadata.mp4', actual_file)
-                
-                logging.info(f"[COMPLETE] Video downloaded and processed: {actual_file}")
-                emit_import_video(socketio, {'path': actual_file, 'bin': settings.get('premiereBin', '')})
-                # Emit both formats to ensure compatibility
-                socketio.emit('download-complete', {'url': video_url, 'path': actual_file})  # Hyphenated format for Chrome extension
-                socketio.emit('complete', {'type': 'full', 'success': True, 'path': actual_file})  # Direct reset for Chrome button
-                logging.info("Import signal sent to Premiere Pro extension via SocketIO")
-
-                return actual_file
-            except subprocess.TimeoutExpired as e:
-                logging.error(f"[METADATA] FFmpeg metadata TIMEOUT after {e.timeout}s")
-                # Still return the file even if metadata failed
-                logging.info(f"[METADATA] Returning file without metadata due to timeout: {actual_file}")
-                emit_import_video(socketio, {'path': actual_file, 'bin': settings.get('premiereBin', '')})
-                socketio.emit('download-complete', {'url': video_url, 'path': actual_file})
-                socketio.emit('complete', {'type': 'full', 'success': True, 'path': actual_file})  # Direct reset for Chrome button
-                logging.info("Import signal sent to Premiere Pro extension via SocketIO")
-                return actual_file
-            except subprocess.CalledProcessError as e:
-                logging.error(f"[METADATA] Error adding metadata: {e}")
-                logging.error(f"[METADATA] FFmpeg stderr: {e.stderr if hasattr(e, 'stderr') else 'No stderr'}")
-                # Still return the file even if metadata failed
-                logging.info(f"[METADATA] Returning file without metadata: {actual_file}")
-                emit_import_video(socketio, {'path': actual_file, 'bin': settings.get('premiereBin', '')})
-                socketio.emit('download-complete', {'url': video_url, 'path': actual_file})
-                socketio.emit('complete', {'type': 'full', 'success': True, 'path': actual_file})  # Direct reset for Chrome button
-                logging.info("Import signal sent to Premiere Pro extension via SocketIO")
-                return actual_file
+            return _finalize_full_download(actual_file, video_url, max_height, ffmpeg_path, socketio,
+                                           settings, current_download, lambda: is_cancelled[0])
         else:
             logging.error(f"[ERROR] No suitable file found. Expected: {final_path}")
             # List all files in directory for debugging
@@ -3684,20 +3837,34 @@ def download_video(video_url, resolution, download_path, download_mp3, ffmpeg_pa
         # cookie-format errors, so a 403 failed instantly.
         if is_retryable_download_error(e) and 'cancelled' not in str(e).lower():
             logging.warning(f"[VIDEO] Download failed ({str(e)[:80]}), trying fallback clients...")
-            for label, clients in (
+            ladder = [
                 ('yt-dlp default selection', None),
                 ('android_vr', ['android_vr']),
                 ('web_safari', ['web_safari']),
-            ):
+            ]
+            # Cookies sent by the Chrome extension come first: a logged-in
+            # session is what YouTube is least likely to answer with 403.
+            have_cookies = bool(cookies_file and os.path.exists(cookies_file))
+            if have_cookies:
+                ladder.insert(0, ('Chrome cookies', 'cookies'))
+            else:
+                logging.info("[VIDEO] No cookies from the Chrome extension for the retries")
+            for label, clients in ladder:
                 if is_cancelled[0]:
                     break
                 try:
-                    retry_opts = get_robust_ydl_options(ffmpeg_path, cookies_file=None, user_agent=user_agent)
-                    retry_opts.pop('cookiefile', None)
-                    if clients:
-                        retry_opts['extractor_args'] = {'youtube': {'player_client': clients}}
+                    use_cookies = clients == 'cookies'
+                    retry_opts = get_robust_ydl_options(ffmpeg_path, cookies_file=cookies_file if use_cookies else None,
+                                                        user_agent=user_agent)
+                    if use_cookies:
+                        # Keep the default clients: yt-dlp picks the ones that accept cookies
+                        retry_opts['cookiefile'] = cookies_file
                     else:
-                        retry_opts.pop('extractor_args', None)
+                        retry_opts.pop('cookiefile', None)
+                        if clients:
+                            retry_opts['extractor_args'] = {'youtube': {'player_client': clients}}
+                        else:
+                            retry_opts.pop('extractor_args', None)
                     retry_opts.update({
                         'format': format_string,
                         'merge_output_format': 'mp4',
@@ -3717,7 +3884,8 @@ def download_video(video_url, resolution, download_path, download_mp3, ffmpeg_pa
                         candidate = f"{base}.{ext}"
                         if os.path.exists(candidate) and os.path.getsize(candidate) > 0:
                             logging.info(f"[VIDEO] Retry SUCCESS with {label}: {candidate}")
-                            return candidate
+                            return _finalize_full_download(candidate, video_url, max_height, ffmpeg_path, socketio,
+                                                           settings, current_download, lambda: is_cancelled[0])
                     logging.warning(f"[VIDEO] Retry with {label} produced no file")
                 except Exception as retry_error:
                     logging.warning(f"[VIDEO] Retry with {label} failed: {str(retry_error)[:100]}")
@@ -3758,10 +3926,8 @@ def download_video(video_url, resolution, download_path, download_mp3, ffmpeg_pa
                             test_path = os.path.splitext(final_path)[0] + '.' + ext
                             if os.path.exists(test_path):
                                 logging.info(f"Found fallback downloaded file: {test_path}")
-                                emit_import_video(socketio, {'path': test_path, 'bin': settings.get('premiereBin', '')})
-                                socketio.emit('download-complete', {'url': video_url, 'path': test_path})
-                                logging.info("Import signal sent to Premiere Pro extension via SocketIO")
-                                return test_path
+                                return _finalize_full_download(test_path, video_url, max_height, ffmpeg_path, socketio,
+                                                               settings, current_download, lambda: is_cancelled[0])
                         
                         logging.warning("Fallback download completed but file not found at expected location")
                         
@@ -3776,6 +3942,15 @@ def download_video(video_url, resolution, download_path, download_mp3, ffmpeg_pa
         
         socketio.emit('download-failed', {'message': error_message})
         return None
+    finally:
+        current_download['cancel_callback'] = None
+        # Temporary cookies file written from the Chrome extension's cookies
+        if sys.platform == 'win32' and cookies_file and os.path.exists(cookies_file):
+            try:
+                os.remove(cookies_file)
+                logging.info(f"[Windows] Cleaned up temporary cookies file: {cookies_file}")
+            except Exception as e:
+                logging.debug(f"Could not remove cookies file: {e}")
 
 def download_audio(video_url, download_path, ffmpeg_path, socketio, current_download=None, settings=None, cookies=None, user_agent=None):
     check_result = check_ffmpeg(None, socketio)
@@ -4071,6 +4246,9 @@ def download_audio(video_url, download_path, ffmpeg_path, socketio, current_down
 
                 # Set output template after getting info
                 ydl_opts['outtmpl'] = os.path.join(download_path, f'temp_{sanitized_title}')
+                # First attempt only (process_ie_result, so it raises once); the
+                # fallbacks below are built from fresh options without it.
+                ydl_opts['throttledratelimit'] = THROTTLED_RATE_LIMIT
                 
                 # Create new YoutubeDL instance with updated options
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl_download:

@@ -57,7 +57,7 @@ const getLocalIP = async () => {
   }
   
   // If we get here, try to use the last known working IP
-  const lastKnownIP = localStorage.getItem('serverIP');
+  const lastKnownIP = null as string | null;
   if (lastKnownIP && lastKnownIP !== 'localhost') {
     console.log('Trying last known IP:', lastKnownIP);
     try {
@@ -174,9 +174,9 @@ const Main = () => {
   useEffect(() => {
     const initializeConnection = async () => {
       const ip = await getLocalIP();
-      if (ip !== 'localhost') {
-        localStorage.setItem('serverIP', ip);
-      }
+      // The server only listens on loopback now: drop any LAN IP stored by
+      // an older version, it would no longer answer.
+      localStorage.removeItem('serverIP');
       setServerIP(ip);
       console.log('Server IP set to:', ip);
     };
@@ -392,15 +392,25 @@ const Main = () => {
     setIsLoading(true);
     setErrorMessage('');
     
+    let response: Response;
     try {
-      const response = await fetch(`http://${serverIP}:17845/validate-license`, {
+      response = await fetch(`http://${serverIP}:17845/validate-license`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ licenseKey }),
+        body: JSON.stringify({ licenseKey: licenseKey.trim() }),
       });
-      
+    } catch (error) {
+      // The local app is not answering: the key was never checked
+      console.error('Local server unreachable:', error);
+      setErrorMessage('The YoutubetoPremiere app is not running. Restart Premiere Pro; if this persists, check that your antivirus did not block or quarantine YoutubetoPremiere.');
+      setIsLicenseValid(false);
+      setIsLoading(false);
+      return;
+    }
+
+    try {
       const data = await response.json();
       
       if (data.success) {
@@ -695,11 +705,20 @@ const Main = () => {
               onChange={(e) => saveSettings({ ...settings, resolution: e.target.value })}
               className="input-base"
             >
+              <option value="2160">4K (2160p)</option>
+              <option value="1440">1440p</option>
               <option value="1080">1080p</option>
               <option value="720">720p</option>
               <option value="480">480p</option>
               <option value="360">360p</option>
             </select>
+            {Number(settings.resolution) > 1080 && (
+              <p className="text-sm text-gray-400 mt-2 flex items-center gap-1">
+                <span className="material-symbols-outlined text-xs">info</span>
+                Above 1080p YouTube has no H.264, so the video is converted for Premiere (takes longer).
+                Videos that top out at 1080p are downloaded directly, without conversion.
+              </p>
+            )}
           </div>
 
           {/* Download Path Setting */}

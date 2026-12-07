@@ -16,6 +16,19 @@ permissions:
   actions: read
 
 jobs:
+  tests:
+    # 24.04: setup-python has no 3.13.5 build for ubuntu-latest (26.04) yet
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
+      - name: Run Python tests
+        run: |
+          pip install -r requirements.txt pytest
+          python -m pytest tests -q
+
   setup:
     runs-on: ubuntu-latest
     outputs:
@@ -40,7 +53,7 @@ jobs:
           echo "SHORT_SHA=$SHORT_SHA" >> $GITHUB_OUTPUT
 
   mac-build-apple-silicon:
-    runs-on: macos-14
+    runs-on: macos-15  # macos-14 runners were retired by GitHub
     needs: [windows-build, setup]
     steps:
       - name: Checkout code
@@ -67,7 +80,12 @@ jobs:
       - name: Install Deno for YouTube challenge solver
         run: |
           echo "Installing Deno for yt-dlp EJS challenge solver..."
-          curl -fsSL https://deno.land/install.sh | sh
+          # GitHub release asset instead of deno.land/install.sh: dl.deno.land
+          # stalled at 3% for 21 min and failed the nightly (curl exit 56).
+          mkdir -p "$HOME/.deno/bin"
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 --max-time 300 https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip -o "$RUNNER_TEMP/deno-cli.zip"
+          unzip -o -q "$RUNNER_TEMP/deno-cli.zip" -d "$HOME/.deno/bin"
+          chmod +x "$HOME/.deno/bin/deno"
           echo "$HOME/.deno/bin" >> $GITHUB_PATH
           export PATH="$HOME/.deno/bin:$PATH"
           deno --version
@@ -77,7 +95,7 @@ jobs:
         run: |
           pip install -r requirements.txt
           # Add --pre here to build against the yt-dlp nightly channel
-          pip install --upgrade yt-dlp "yt-dlp-ejs>=0.8.0"
+          pip install --upgrade yt-dlp "yt-dlp-ejs>=0.9.0"
           pip install python-dotenv
 
       - name: Install Node.js dependencies
@@ -154,7 +172,7 @@ jobs:
       - name: Download FFmpeg for macOS
         run: |
           echo "Downloading FFmpeg for macOS..."
-          curl -L "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/snapshot/ffmpeg.zip" -o ffmpeg.zip
+          curl -fL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 --max-time 600 "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/snapshot/ffmpeg.zip" -o ffmpeg.zip
           unzip ffmpeg.zip
           chmod +x ffmpeg
           echo "FFmpeg downloaded and made executable"
@@ -162,7 +180,7 @@ jobs:
       - name: Download Deno standalone for macOS
         run: |
           echo "Downloading Deno standalone for macOS ARM64..."
-          curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip -o deno.zip
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 --max-time 300 https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip -o deno.zip
           unzip deno.zip
           chmod +x deno
           # Move to app directory for PyInstaller
@@ -191,6 +209,7 @@ jobs:
           --hidden-import=video_processing \
           --hidden-import=utils \
           --hidden-import=routes \
+          --hidden-import=sites --hidden-import=site_download --hidden-import=security \
           --collect-all=yt_dlp --collect-all=yt_dlp_ejs \
           --collect-all=flask \
           --collect-all=flask_socketio \
@@ -330,7 +349,7 @@ jobs:
   windows-build:
     runs-on: windows-latest
     timeout-minutes: 20
-    needs: [setup]
+    needs: [setup, tests]
     steps:
       - name: Checkout code
         uses: actions/checkout@v4.2.2
@@ -462,7 +481,7 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           pip install -r requirements.txt
           # Add --pre here to build against the yt-dlp nightly channel
-          pip install --upgrade yt-dlp "yt-dlp-ejs>=0.8.0"
+          pip install --upgrade yt-dlp "yt-dlp-ejs>=0.9.0"
           pip install --upgrade pyinstaller
 
       - name: Install Node.js dependencies
@@ -478,7 +497,7 @@ jobs:
             --hidden-import=engineio.async_drivers.threading `
             --hidden-import=flask --hidden-import=flask_cors --hidden-import=flask_socketio `
             --hidden-import=yt_dlp --hidden-import=psutil `
-            --hidden-import=video_processing --hidden-import=utils --hidden-import=routes `
+            --hidden-import=video_processing --hidden-import=utils --hidden-import=routes --hidden-import=sites --hidden-import=site_download --hidden-import=security `
             --collect-all=yt_dlp --collect-all=yt_dlp_ejs --collect-all=flask --collect-all=flask_socketio `
             --collect-all=flask_cors --collect-all=werkzeug --collect-all=psutil `
             --collect-all=requests --collect-all=tqdm --collect-all=pygame `
