@@ -701,9 +701,10 @@ def register_routes(app, socketio, settings, emit_fn=None):
     @app.route('/validate-license', methods=['POST'])
     def validate_license():
         try:
-            data = request.get_json()
-            license_key = data.get('licenseKey')
-            
+            data = request.get_json(silent=True) or {}
+            # A key pasted from an e-mail often carries spaces or a line break
+            license_key = str(data.get('licenseKey') or '').strip()
+
             if not license_key:
                 return jsonify({'success': False, 'message': 'No license key provided'}), 400
 
@@ -733,6 +734,13 @@ def register_routes(app, socketio, settings, emit_fn=None):
         except requests.Timeout:
             logging.error('License validation timeout')
             return jsonify({'success': False, 'message': 'Validation timeout. Please check your internet connection.'}), 500
+        except requests.RequestException as e:
+            # No internet, a firewall/antivirus blocking the app, or a hosts
+            # file entry: the key itself was never checked
+            logging.error(f'License server unreachable: {e}')
+            return jsonify({'success': False, 'message': (
+                'Cannot reach the license server. Check your internet connection, and that '
+                'no firewall, antivirus or hosts file blocks YoutubetoPremiere.')}), 502
         except Exception as e:
             logging.error(f'Error validating license: {e}')
             return jsonify({'success': False, 'message': 'Error validating license. Please try again.'}), 500

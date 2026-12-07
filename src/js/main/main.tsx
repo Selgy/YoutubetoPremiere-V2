@@ -392,15 +392,25 @@ const Main = () => {
     setIsLoading(true);
     setErrorMessage('');
     
+    let response: Response;
     try {
-      const response = await fetch(`http://${serverIP}:17845/validate-license`, {
+      response = await fetch(`http://${serverIP}:17845/validate-license`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ licenseKey }),
+        body: JSON.stringify({ licenseKey: licenseKey.trim() }),
       });
-      
+    } catch (error) {
+      // The local app is not answering: the key was never checked
+      console.error('Local server unreachable:', error);
+      setErrorMessage('The YoutubetoPremiere app is not running. Restart Premiere Pro; if this persists, check that your antivirus did not block or quarantine YoutubetoPremiere.');
+      setIsLicenseValid(false);
+      setIsLoading(false);
+      return;
+    }
+
+    try {
       const data = await response.json();
       
       if (data.success) {

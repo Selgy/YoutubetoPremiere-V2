@@ -69,7 +69,7 @@ jobs:
         run: |
           pip install -r requirements.txt
           # Add --pre here to build against the yt-dlp nightly channel
-          pip install --upgrade yt-dlp "yt-dlp-ejs>=0.8.0"
+          pip install --upgrade yt-dlp "yt-dlp-ejs>=0.9.0"
           pip install python-dotenv
 
       - name: Install Node.js dependencies
@@ -613,7 +613,7 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           pip install -r requirements.txt
           # Add --pre here to build against the yt-dlp nightly channel
-          pip install --upgrade yt-dlp "yt-dlp-ejs>=0.8.0"
+          pip install --upgrade yt-dlp "yt-dlp-ejs>=0.9.0"
           pip install --upgrade pyinstaller
           echo "Python dependencies and PyInstaller installed"
 
