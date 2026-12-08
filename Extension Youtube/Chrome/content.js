@@ -375,25 +375,38 @@ styleSheet.textContent = `
         box-shadow: 0 0 0 2px var(--ytp-surface), 0 0 0 4px var(--ytp-accent) !important;
     }
 
+    /* The label is a block trimmed to the capitals (text-box), so the button
+       centres the letters themselves whatever the font: Segoe UI on Windows
+       and SF on macOS place capitals differently in their line box. */
     #ytp-floating-container .import-button .progress-text {
-        display: inline-flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        gap: 6px !important;
+        display: block !important;
         max-width: 100% !important;
-        height: 100% !important;
         overflow: hidden !important;
         text-overflow: ellipsis !important;
         white-space: nowrap !important;
         line-height: 1 !important;
-        /* The font's line box puts capitals 1.5px below the middle (measured
-           on Segoe UI): lift the whole label, then put the icon back */
-        padding-bottom: 2.5px !important;
+        text-box: trim-both cap alphabetic !important;
+        /* Room for the icon, taller than the capitals: overflow would clip it */
+        padding: 0.4em 0 !important;
         transition: opacity 0.15s ease !important;
     }
 
+    /* Icon centred on the middle of the capitals */
     #ytp-floating-container .import-button .progress-text .button-icon {
-        transform: translateY(0.75px) !important;
+        display: inline-block !important;
+        margin-right: 0.46em !important;
+        vertical-align: calc(0.5cap - 8px) !important;
+    }
+
+    #ytp-floating-container .ytp-main-container.mini .import-button .progress-text .button-icon {
+        vertical-align: calc(0.5cap - 7px) !important;
+    }
+
+    /* Browsers without text-box (Firefox): measured lift for common fonts */
+    @supports not (text-box: trim-both cap alphabetic) {
+        #ytp-floating-container .import-button .progress-text {
+            padding: 0.4em 0 calc(0.4em + 2px) !important;
+        }
     }
 
     #ytp-floating-container .import-button .progress-value {
@@ -526,6 +539,13 @@ styleSheet.textContent = `
     }
 
     /* Sizes chosen in the popup */
+    #ytp-floating-container .ytp-main-container.large { padding: 5px !important; gap: 5px !important; }
+    #ytp-floating-container .ytp-main-container.large .ytp-buttons-container { gap: 5px !important; }
+    #ytp-floating-container .ytp-main-container.large .import-button { height: 40px !important; min-width: 112px !important; font-size: 15px !important; padding: 0 18px !important; }
+    #ytp-floating-container .ytp-main-container.large .ytp-toggle-button { width: 40px !important; height: 40px !important; }
+    #ytp-floating-container .ytp-main-container.large .button-icon { width: 19px !important; height: 19px !important; }
+    #ytp-floating-container .ytp-main-container.large .ytp-toggle-button .button-icon { width: 21px !important; height: 21px !important; }
+    #ytp-floating-container .ytp-main-container.large .import-button .progress-text .button-icon { vertical-align: calc(0.5cap - 9.5px) !important; }
     #ytp-floating-container .ytp-main-container.compact .import-button { height: 28px !important; min-width: 80px !important; font-size: 12px !important; padding: 0 12px !important; }
     #ytp-floating-container .ytp-main-container.compact .ytp-toggle-button { width: 28px !important; height: 28px !important; }
     #ytp-floating-container .ytp-main-container.mini .import-button { height: 26px !important; min-width: 70px !important; font-size: 11px !important; padding: 0 10px !important; }
@@ -534,7 +554,9 @@ styleSheet.textContent = `
     #ytp-floating-container .ytp-main-container.micro .import-button,
     #ytp-floating-container .ytp-main-container.icon-only .import-button { min-width: 0 !important; width: 30px !important; height: 30px !important; padding: 0 !important; font-size: 0 !important; }
     #ytp-floating-container .ytp-main-container.micro .progress-text,
-    #ytp-floating-container .ytp-main-container.icon-only .progress-text { gap: 0 !important; }
+    #ytp-floating-container .ytp-main-container.icon-only .progress-text { overflow: visible !important; padding: 0 !important; }
+    #ytp-floating-container .ytp-main-container.micro .import-button .progress-text .button-icon,
+    #ytp-floating-container .ytp-main-container.icon-only .import-button .progress-text .button-icon { margin: 0 !important; vertical-align: middle !important; }
     #ytp-floating-container .ytp-main-container.micro .ytp-toggle-button,
     #ytp-floating-container .ytp-main-container.icon-only .ytp-toggle-button { width: 30px !important; height: 30px !important; }
 
@@ -635,6 +657,7 @@ const YTP_ICONS = {
                   'M20 4 8.12 15.88', 'M14.47 14.48 20 20', 'M8.12 8.12 12 12'],
     music_note: ['M9 18V5l12-2v13', 'M6 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6z', 'M18 13a3 3 0 1 0 0 6a3 3 0 1 0 0-6z'],
     visibility: ['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z', 'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z'],
+    check: ['M20 6 9 17l-5-5'],
     visibility_off: ['M9.88 9.88a3 3 0 1 0 4.24 4.24', 'M10.73 5.08A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.67 2.68',
                      'M6.61 6.61A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.39-1.61', 'M2 2l20 20'],
 };
@@ -2326,15 +2349,21 @@ function checkAvailableSpace() {
         mainContainer.style.visibility = 'visible';
     }
     
-    // Simple responsive check based on viewport width for mobile
-    const viewportWidth = window.innerWidth;
-    mainContainer.classList.remove('compact', 'mini', 'icon-only', 'micro');
-    
-    if (viewportWidth < 600) {
-        mainContainer.classList.add('compact');
-    } else if (viewportWidth < 400) {
-        mainContainer.classList.add('mini');
+    applyButtonSize(mainContainer);
+}
+
+// Stored 'ytp-button-size' values (popup slider order differs, see popup.js)
+const BUTTON_SIZE_CLASSES = ['', 'compact', 'mini', 'micro', 'large'];
+let userButtonSize = 0;
+
+function applyButtonSize(mainContainer) {
+    mainContainer.classList.remove('compact', 'mini', 'icon-only', 'micro', 'large');
+    let sizeClass = BUTTON_SIZE_CLASSES[userButtonSize] || '';
+    // A narrow window gets at least the compact size, without losing the user's choice
+    if (window.innerWidth < 600 && (sizeClass === '' || sizeClass === 'large')) {
+        sizeClass = 'compact';
     }
+    if (sizeClass) mainContainer.classList.add(sizeClass);
 }
 
 function addButtons() {
@@ -2680,15 +2709,9 @@ function handleTogglePin(pinned) {
 
 function handleUpdateButtonSize(size) {
     const mainContainer = document.getElementById('ytp-main-container');
+    userButtonSize = size >= 0 && size < BUTTON_SIZE_CLASSES.length ? size : 0;
     if (mainContainer) {
-        // Remove all size classes
-        mainContainer.classList.remove('compact', 'mini', 'icon-only', 'micro');
-        
-        // Add appropriate class based on size
-        const sizeClasses = ['', 'compact', 'mini', 'micro'];
-        if (size > 0 && size < sizeClasses.length) {
-            mainContainer.classList.add(sizeClasses[size]);
-        }
+        applyButtonSize(mainContainer);
         
         // Save to storage
         safeStorageSet({ 'ytp-button-size': size.toString() });
@@ -2955,7 +2978,7 @@ function handleimportComplete(data) {
             
             const icon = document.createElement('span');
             icon.className = 'button-icon';
-            icon.textContent = 'check';
+            setButtonIcon(icon, 'check');
             
             progressText.appendChild(icon);
             progressText.appendChild(document.createTextNode('Réussi'));

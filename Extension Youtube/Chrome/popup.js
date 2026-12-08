@@ -62,7 +62,24 @@ const SETTINGS_KEYS = {
 const T = (key, params) => (window.YTPI18n ? window.YTPI18n.t(key, params) : key);
 
 // Size labels (translated at call time)
-const SIZE_LABEL_KEYS = ['sizeNormal', 'sizeCompact', 'sizeMini', 'sizeMicro'];
+const SIZE_LABEL_KEYS = ['sizeNormal', 'sizeCompact', 'sizeMini', 'sizeMicro', 'sizeLarge'];
+// The slider goes from smallest (left) to largest (right). The stored value
+// keeps its old meaning (0 normal, 1 compact, 2 mini, 3 micro) plus 4 large,
+// so settings saved by older versions still read the same.
+const SLIDER_TO_SIZE = [3, 2, 1, 0, 4];
+
+function sliderToSize(pos) {
+    return SLIDER_TO_SIZE[pos] !== undefined ? SLIDER_TO_SIZE[pos] : 0;
+}
+
+function sizeToSlider(size) {
+    const pos = SLIDER_TO_SIZE.indexOf(size);
+    return pos === -1 ? SLIDER_TO_SIZE.indexOf(0) : pos;
+}
+
+function selectedButtonSize() {
+    return sliderToSize(parseInt(document.getElementById('button-size').value));
+}
 
 // Initialize popup when DOM is loaded
 document.addEventListener('DOMContentLoaded', () => {
@@ -98,7 +115,7 @@ function loadSettings() {
         
         // Button size (default: 0 = normal)
         const buttonSize = parseInt(result[SETTINGS_KEYS.BUTTON_SIZE] || '0');
-        document.getElementById('button-size').value = buttonSize;
+        document.getElementById('button-size').value = sizeToSlider(buttonSize);
         updateSizeLabel();
         
         // Auto-hide (default: true)
@@ -111,7 +128,7 @@ function saveSettings() {
     const settings = {
         [SETTINGS_KEYS.PANEL_VISIBLE]: document.getElementById('panel-visible').checked,
         [SETTINGS_KEYS.PANEL_PINNED]: document.getElementById('panel-pinned').checked,
-        [SETTINGS_KEYS.BUTTON_SIZE]: document.getElementById('button-size').value,
+        [SETTINGS_KEYS.BUTTON_SIZE]: String(selectedButtonSize()),
         [SETTINGS_KEYS.AUTO_HIDE]: document.getElementById('auto-hide').checked
     };
     
@@ -140,7 +157,7 @@ function setupEventListeners() {
     document.getElementById('button-size').addEventListener('input', (e) => {
         updateSizeLabel();
         saveSettings();
-        notifyContentScript('UPDATE_BUTTON_SIZE', { size: parseInt(e.target.value) });
+        notifyContentScript('UPDATE_BUTTON_SIZE', { size: selectedButtonSize() });
     });
     
     // Auto-hide toggle
@@ -174,8 +191,7 @@ function setupEventListeners() {
 }
 
 function updateSizeLabel() {
-    const sizeValue = parseInt(document.getElementById('button-size').value);
-    document.getElementById('size-value').textContent = T(SIZE_LABEL_KEYS[sizeValue] || 'sizeNormal');
+    document.getElementById('size-value').textContent = T(SIZE_LABEL_KEYS[selectedButtonSize()] || 'sizeNormal');
 }
 
 function resetAllSettings() {
