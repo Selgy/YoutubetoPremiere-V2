@@ -362,11 +362,10 @@ styleSheet.textContent = `
         box-shadow: 0 0 0 2px var(--ytp-surface), 0 0 0 4px var(--ytp-accent) !important;
     }
 
-    /* The label is a block trimmed to the lowercase letters (text-box), so
-       the button centres their middle (the bar of the e, about where the A
-       crossbar sits) whatever the font: Segoe UI on Windows and SF on macOS
-       place letters differently in their line box. Centring the capitals
-       instead looks low, the lowercase letters carry most of the ink. */
+    /* The label is a block trimmed to the capitals (text-box), so the button
+       centres the capitals whatever the font: Segoe UI on Windows and SF on
+       macOS place letters differently in their line box. Chosen by eye over
+       centring the lowercase letters, which looked high. */
     #ytp-floating-container .import-button .progress-text {
         display: block !important;
         max-width: 100% !important;
@@ -374,30 +373,27 @@ styleSheet.textContent = `
         text-overflow: ellipsis !important;
         white-space: nowrap !important;
         line-height: 1 !important;
-        text-box: trim-both ex alphabetic !important;
+        text-box: trim-both cap alphabetic !important;
         /* Room for the icon, taller than the letters: overflow would clip it */
         padding: 0.4em 0 !important;
-        /* Chosen by eye: label and icon read best 2px above the exact middle */
-        position: relative !important;
-        top: -2px !important;
         transition: opacity 0.15s ease !important;
     }
 
-    /* Icon centred on the same line as the letters */
+    /* Icon centred on the middle of the capitals */
     #ytp-floating-container .import-button .progress-text .button-icon {
         display: inline-block !important;
         margin-right: 0.46em !important;
-        vertical-align: calc(0.5ex - 8px) !important;
+        vertical-align: calc(0.5cap - 8px) !important;
     }
 
     #ytp-floating-container .ytp-main-container.mini .import-button .progress-text .button-icon {
-        vertical-align: calc(0.5ex - 7px) !important;
+        vertical-align: calc(0.5cap - 7px) !important;
     }
 
     /* Browsers without text-box (Firefox): measured lift for common fonts */
-    @supports not (text-box: trim-both ex alphabetic) {
+    @supports not (text-box: trim-both cap alphabetic) {
         #ytp-floating-container .import-button .progress-text {
-            padding: 0.4em 0 calc(0.4em + 4px) !important;
+            padding: 0.4em 0 calc(0.4em + 2px) !important;
         }
     }
 
@@ -537,7 +533,7 @@ styleSheet.textContent = `
     #ytp-floating-container .ytp-main-container.large .ytp-toggle-button { width: 40px !important; height: 40px !important; }
     #ytp-floating-container .ytp-main-container.large .button-icon { width: 19px !important; height: 19px !important; }
     #ytp-floating-container .ytp-main-container.large .ytp-toggle-button .button-icon { width: 21px !important; height: 21px !important; }
-    #ytp-floating-container .ytp-main-container.large .import-button .progress-text .button-icon { vertical-align: calc(0.5ex - 9.5px) !important; }
+    #ytp-floating-container .ytp-main-container.large .import-button .progress-text .button-icon { vertical-align: calc(0.5cap - 9.5px) !important; }
     #ytp-floating-container .ytp-main-container.compact .import-button { height: 28px !important; min-width: 80px !important; font-size: 12px !important; padding: 0 12px !important; }
     #ytp-floating-container .ytp-main-container.compact .ytp-toggle-button { width: 28px !important; height: 28px !important; }
     #ytp-floating-container .ytp-main-container.mini .import-button { height: 26px !important; min-width: 70px !important; font-size: 11px !important; padding: 0 10px !important; }
