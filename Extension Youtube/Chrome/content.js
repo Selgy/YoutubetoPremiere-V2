@@ -377,6 +377,9 @@ styleSheet.textContent = `
         text-box: trim-both ex alphabetic !important;
         /* Room for the icon, taller than the letters: overflow would clip it */
         padding: 0.4em 0 !important;
+        /* Chosen by eye: label and icon read best 2px above the exact middle */
+        position: relative !important;
+        top: -2px !important;
         transition: opacity 0.15s ease !important;
     }
 
