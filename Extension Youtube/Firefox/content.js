@@ -192,21 +192,8 @@ function promptUserLogin() {
 
 
 // Handle YouTube cookies requests from settings panel (legacy - si nécessaire)
-window.addEventListener('message', async (event) => {
-    
-    if (event.data.type === 'REQUEST_YOUTUBE_COOKIES' && event.data.source === 'YTP_SETTINGS') {
-        console.log('YTP: Processing YouTube cookies request');
-        
-        const cookiesData = await getCookiesForServer();
-        
-        // Send cookies back to settings panel
-        window.postMessage({
-            type: 'YOUTUBE_COOKIES_RESPONSE',
-            cookies: cookiesData.cookies,
-            error: cookiesData.error
-        }, '*');
-    }
-});
+// No window 'message' listener here: any script on the page can post to
+// it, and one used to answer with the user's Google session cookies.
 
 // Add styles to the document
 const styleSheet = document.createElement("style");
@@ -1242,7 +1229,7 @@ function initializeSocket() {
                 const progressText = button.querySelector('.progress-text');
                 if (progressText) {
                     console.log('📊 [PROCESSING] Updating progress text with message:', data.message);
-                    progressText.innerHTML = '';
+                    progressText.textContent = '';
                     
                     const icon = document.createElement('span');
                     icon.className = 'button-icon';
@@ -1419,6 +1406,26 @@ function updateProgressSafely(data) {
 }
 
 // Enhanced updateProgress function with better error handling
+// Gives up when the server has said nothing for 5 minutes. Every progress
+// event re-arms it, so a long download is not cut off while it still advances.
+const IMPORT_SILENCE_TIMEOUT_MS = 300000;
+
+function armImportTimeout(button, buttonType) {
+    if (button.importTimeout) clearTimeout(button.importTimeout);
+    button.importTimeout = setTimeout(() => {
+        button.importTimeout = null;
+        console.warn('YTP: no news from the server for 5 minutes:', buttonType);
+        button.classList.remove('importing', 'loading');
+        button.classList.add('failure');
+        buttonStates[buttonType].isimporting = false;
+        enableAllButtons();
+        showNotification(T('timeout'), 'error');
+        setTimeout(() => {
+            resetButtonState(button);
+        }, 3000);
+    }, IMPORT_SILENCE_TIMEOUT_MS);
+}
+
 function updateProgress(data) {
     try {
         const buttonType = data.type === 'full' ? 'premiere' : data.type;
@@ -1429,6 +1436,7 @@ function updateProgress(data) {
         );
 
         if (button) {
+            if (button.importTimeout) armImportTimeout(button, buttonType);
             // Ensure button is in importing state when receiving progress
             if (!button.classList.contains('importing')) {
                 button.classList.remove('loading');
@@ -1439,7 +1447,7 @@ function updateProgress(data) {
             const progressText = button.querySelector('.progress-text');
             if (progressText) {
                 // Clear content and re-add icon with progress
-                progressText.innerHTML = '';
+                progressText.textContent = '';
                 
                 const icon = document.createElement('span');
                 icon.className = 'button-icon';
@@ -1575,7 +1583,7 @@ function createButton(id, text, onClick) {
 
     const cancelButton = document.createElement('div');
     cancelButton.className = 'cancel-button';
-    cancelButton.innerHTML = '✕';
+    cancelButton.textContent = '✕';
     cancelButton.addEventListener('click', (e) => {
         e.stopPropagation();
         e.preventDefault(); // Prevent any default behavior
@@ -1672,7 +1680,7 @@ function resetButtonState(button) {
         const progressText = btn.querySelector('.progress-text');
         if (progressText) {
             // Clear current content
-            progressText.innerHTML = '';
+            progressText.textContent = '';
             
             // Re-add icon
             const icon = document.createElement('span');
@@ -1841,18 +1849,7 @@ function sendURL(importType, additionalData = {}) {
             // Disable all buttons during import
             disableAllButtons();
                 
-                // Add timeout to prevent infinite loading (5 minutes)
-                button.importTimeout = setTimeout(() => {
-                    console.warn('YTP: import timeout reached for', buttonType);
-                    button.classList.remove('importing', 'loading');
-                    button.classList.add('failure');
-                    buttonStates[buttonType].isimporting = false;
-                    enableAllButtons(); // Re-enable all buttons on timeout
-                    showNotification(T('timeout'), 'error');
-                    setTimeout(() => {
-                        resetButtonState(button);
-                    }, 3000);
-                }, 300000); // 5 minutes timeout
+                armImportTimeout(button, buttonType);
             
             // The video's own URL (sites.js), read when the button was clicked
             const currentVideoUrl = pageVideoUrl;
@@ -1907,6 +1904,11 @@ function sendURL(importType, additionalData = {}) {
                     });
                 })
                 .then(response => {
+                    // The background script turns a network failure into
+                    // { ok: false, error } with no server answer
+                    if (!response.ok && response.data === undefined) {
+                        throw new Error('Failed to fetch');
+                    }
                     const data = response.data || {};
                     return { status: response.status || 200, data: data };
                 })
@@ -1918,7 +1920,7 @@ function sendURL(importType, additionalData = {}) {
                     }
                     // Accept both 200 (OK) and 202 (Accepted) status codes
                     if (status !== 200 && status !== 202) {
-                        throw new Error(data.error || 'Échec du traitement de la vidéo');
+                        throw new Error(data.error || T('processingFailed'));
                     }
                 })
                 .catch(error => {
@@ -2493,6 +2495,8 @@ function throttledUpdateVisibility() {
     }
 }
 
+let containerCheckPending = false;
+
 // Simple observer to recreate buttons if they're removed
 const setupObservers = () => {
     // Disconnect existing observers first
@@ -2510,11 +2514,19 @@ const setupObservers = () => {
         // Throttled button visibility update to prevent performance issues
         throttledUpdateVisibility();
         
-        // Check if our container was removed and recreate if needed (only on video pages)
-        if (isVideoPage() && (!document.getElementById('ytp-floating-container') || 
-            !document.getElementById('ytp-main-container'))) {
-            setTimeout(addButtons, 100);
-        }
+        // Recreate the bar if the site removed it. Feeds (X, TikTok) mutate
+        // the DOM constantly and isVideoPage() measures every <video> there,
+        // so check at most twice a second.
+        if (containerCheckPending) return;
+        containerCheckPending = true;
+        setTimeout(() => {
+            containerCheckPending = false;
+            if (invalidationHandled || !isExtensionValid) return;
+            if ((!document.getElementById('ytp-floating-container') ||
+                 !document.getElementById('ytp-main-container')) && isVideoPage()) {
+                addButtons();
+            }
+        }, 500);
     });
     
     // Only observe if extension is still valid
@@ -2936,14 +2948,14 @@ function handleimportComplete(data) {
         
         const progressText = button.querySelector('.progress-text');
         if (progressText) {
-            progressText.innerHTML = '';
+            progressText.textContent = '';
             
             const icon = document.createElement('span');
             icon.className = 'button-icon';
             setButtonIcon(icon, 'check');
             
             progressText.appendChild(icon);
-            progressText.appendChild(document.createTextNode('Réussi'));
+            progressText.appendChild(document.createTextNode(T('done')));
         }
         
         // Reset after showing success
