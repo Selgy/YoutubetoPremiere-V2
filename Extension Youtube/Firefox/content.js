@@ -271,8 +271,8 @@ styleSheet.textContent = `
         align-items: center !important;
         justify-content: center !important;
         flex: 0 0 auto !important;
-        width: 32px !important;
-        height: 32px !important;
+        width: 33px !important;
+        height: 33px !important;
         margin: 0 !important;
         padding: 0 !important;
         border-radius: 50% !important;
@@ -329,7 +329,9 @@ styleSheet.textContent = `
         justify-content: center !important;
         flex: 0 0 auto !important;
         min-width: 92px !important;
-        height: 32px !important;
+        /* Odd heights: the middle then falls inside a pixel row, so a 1px
+           stroke (the bar of the e) can sit right on it */
+        height: 33px !important;
         margin: 0 !important;
         padding: 0 14px !important;
         border: none !important;
@@ -384,6 +386,13 @@ styleSheet.textContent = `
         display: inline-block !important;
         margin-right: 0.46em !important;
         vertical-align: calc(0.5ex - 8px) !important;
+    }
+
+    /* Measured: at these font sizes the e bar rounds one pixel above the middle */
+    #ytp-floating-container .ytp-main-container.mini .import-button .progress-text,
+    #ytp-floating-container .ytp-main-container.large .import-button .progress-text {
+        position: relative !important;
+        top: 1px !important;
     }
 
     #ytp-floating-container .ytp-main-container.mini .import-button .progress-text .button-icon {
@@ -529,24 +538,24 @@ styleSheet.textContent = `
     /* Sizes chosen in the popup */
     #ytp-floating-container .ytp-main-container.large { padding: 5px !important; gap: 5px !important; }
     #ytp-floating-container .ytp-main-container.large .ytp-buttons-container { gap: 5px !important; }
-    #ytp-floating-container .ytp-main-container.large .import-button { height: 40px !important; min-width: 112px !important; font-size: 15px !important; padding: 0 18px !important; }
-    #ytp-floating-container .ytp-main-container.large .ytp-toggle-button { width: 40px !important; height: 40px !important; }
+    #ytp-floating-container .ytp-main-container.large .import-button { height: 41px !important; min-width: 112px !important; font-size: 15px !important; padding: 0 18px !important; }
+    #ytp-floating-container .ytp-main-container.large .ytp-toggle-button { width: 41px !important; height: 41px !important; }
     #ytp-floating-container .ytp-main-container.large .button-icon { width: 19px !important; height: 19px !important; }
     #ytp-floating-container .ytp-main-container.large .ytp-toggle-button .button-icon { width: 21px !important; height: 21px !important; }
     #ytp-floating-container .ytp-main-container.large .import-button .progress-text .button-icon { vertical-align: calc(0.5ex - 9.5px) !important; }
-    #ytp-floating-container .ytp-main-container.compact .import-button { height: 28px !important; min-width: 80px !important; font-size: 12px !important; padding: 0 12px !important; }
-    #ytp-floating-container .ytp-main-container.compact .ytp-toggle-button { width: 28px !important; height: 28px !important; }
-    #ytp-floating-container .ytp-main-container.mini .import-button { height: 26px !important; min-width: 70px !important; font-size: 11px !important; padding: 0 10px !important; }
-    #ytp-floating-container .ytp-main-container.mini .ytp-toggle-button { width: 26px !important; height: 26px !important; }
+    #ytp-floating-container .ytp-main-container.compact .import-button { height: 29px !important; min-width: 80px !important; font-size: 12px !important; padding: 0 12px !important; }
+    #ytp-floating-container .ytp-main-container.compact .ytp-toggle-button { width: 29px !important; height: 29px !important; }
+    #ytp-floating-container .ytp-main-container.mini .import-button { height: 27px !important; min-width: 70px !important; font-size: 11px !important; padding: 0 10px !important; }
+    #ytp-floating-container .ytp-main-container.mini .ytp-toggle-button { width: 27px !important; height: 27px !important; }
     #ytp-floating-container .ytp-main-container.mini .button-icon { width: 14px !important; height: 14px !important; }
     #ytp-floating-container .ytp-main-container.micro .import-button,
-    #ytp-floating-container .ytp-main-container.icon-only .import-button { min-width: 0 !important; width: 30px !important; height: 30px !important; padding: 0 !important; font-size: 0 !important; }
+    #ytp-floating-container .ytp-main-container.icon-only .import-button { min-width: 0 !important; width: 31px !important; height: 31px !important; padding: 0 !important; font-size: 0 !important; }
     #ytp-floating-container .ytp-main-container.micro .progress-text,
     #ytp-floating-container .ytp-main-container.icon-only .progress-text { overflow: visible !important; padding: 0 !important; }
     #ytp-floating-container .ytp-main-container.micro .import-button .progress-text .button-icon,
     #ytp-floating-container .ytp-main-container.icon-only .import-button .progress-text .button-icon { margin: 0 !important; vertical-align: middle !important; }
     #ytp-floating-container .ytp-main-container.micro .ytp-toggle-button,
-    #ytp-floating-container .ytp-main-container.icon-only .ytp-toggle-button { width: 30px !important; height: 30px !important; }
+    #ytp-floating-container .ytp-main-container.icon-only .ytp-toggle-button { width: 31px !important; height: 31px !important; }
 
     @keyframes ytp-spin { to { transform: rotate(360deg); } }
     @keyframes ytp-ripple { to { transform: scale(4); opacity: 0; } }
