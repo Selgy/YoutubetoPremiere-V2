@@ -323,6 +323,11 @@ styleSheet.textContent = `
 
     /* Action buttons */
     #ytp-floating-container .import-button {
+        all: unset;
+        box-sizing: border-box !important;
+        -webkit-appearance: none !important;
+        appearance: none !important;
+        text-align: center !important;
         position: relative !important;
         display: inline-flex !important;
         align-items: center !important;
@@ -622,6 +627,7 @@ styleSheet.textContent = `
     }
 
     .ytp-notification-close {
+        all: unset;
         cursor: pointer;
         border-radius: 50%;
         font-size: 14px;
@@ -632,6 +638,11 @@ styleSheet.textContent = `
         justify-content: center;
         opacity: 0.7;
         transition: background-color 0.15s ease, opacity 0.15s ease;
+    }
+
+    .ytp-notification-close:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 2px;
     }
 
     .ytp-notification-close:hover {
@@ -671,6 +682,7 @@ function setButtonIcon(el, name) {
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
     for (const d of YTP_ICONS[name] || []) {
         const path = document.createElementNS(SVG_NS, 'path');
         path.setAttribute('d', d);
@@ -709,6 +721,8 @@ function disableAllButtons() {
         // Don't disable the button that's currently importing (it needs to show progress)
         if (!button.classList.contains('importing') && !button.classList.contains('loading')) {
             button.classList.add('disabled');
+            // aria-disabled, not disabled: the button keeps its focus
+            button.setAttribute('aria-disabled', 'true');
             button.style.pointerEvents = 'none';
             button.style.opacity = '0.6';
         }
@@ -720,6 +734,7 @@ function enableAllButtons() {
     const buttons = document.querySelectorAll('.import-button');
     buttons.forEach(button => {
         button.classList.remove('disabled');
+        button.removeAttribute('aria-disabled');
         button.style.pointerEvents = 'auto';
         button.style.opacity = '1';
     });
@@ -1566,7 +1581,10 @@ function createRipple(event, button) {
 }
 
 function createButton(id, text, onClick) {
-    const button = document.createElement('div');
+    // A real <button>: focusable, Enter/Space and screen readers for free.
+    // Its visible text is its accessible name; the icons are hidden from AT.
+    const button = document.createElement('button');
+    button.type = 'button';
     button.className = 'import-button';
     button.id = id;
     button.dataset.originalText = text;
@@ -1597,8 +1615,11 @@ function createButton(id, text, onClick) {
     spinnerContainer.appendChild(loadingSpinner);
     button.appendChild(spinnerContainer);
 
-    const cancelButton = document.createElement('div');
+    // Mouse overlay shown while importing; from the keyboard, activating the
+    // button itself cancels (see the click handler below)
+    const cancelButton = document.createElement('span');
     cancelButton.className = 'cancel-button';
+    cancelButton.setAttribute('aria-hidden', 'true');
     cancelButton.textContent = '✕';
     cancelButton.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -1651,18 +1672,14 @@ function createButton(id, text, onClick) {
 
     // Enhanced click handler with ripple effect
     button.addEventListener('click', (e) => {
+        if (button.getAttribute('aria-disabled') === 'true') return;
+        // Keyboard activation (detail 0) while importing: cancel, like the overlay
+        if (e.detail === 0 && buttonStates[button.dataset.type].isimporting) {
+            cancelButton.click();
+            return;
+        }
         createRipple(e, button);
         onClick();
-    });
-
-    // Add keyboard accessibility
-    button.tabIndex = 0;
-    button.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            createRipple(e, button);
-            onClick();
-        }
     });
 
     return button;
@@ -1730,9 +1747,12 @@ function showNotification(message, type = 'info', duration = 5000) {
 
     const notification = document.createElement('div');
     notification.className = `ytp-notification ${type}`;
+    // Read out by screen readers; errors interrupt, the rest waits
+    notification.setAttribute('role', type === 'error' ? 'alert' : 'status');
     
     const icon = document.createElement('span');
     icon.className = 'ytp-notification-icon';
+    icon.setAttribute('aria-hidden', 'true');
     icon.textContent = type === 'error' ? '⚠️' : 
                       type === 'warning' ? '⚠️' : 
                       type === 'success' ? '✓' : 'ℹ️';
@@ -1741,8 +1761,10 @@ function showNotification(message, type = 'info', duration = 5000) {
     content.className = 'ytp-notification-content';
     content.textContent = message;
     
-    const closeButton = document.createElement('span');
+    const closeButton = document.createElement('button');
+    closeButton.type = 'button';
     closeButton.className = 'ytp-notification-close';
+    closeButton.setAttribute('aria-label', T('close'));
     closeButton.textContent = '✕';
     closeButton.onclick = () => notification.remove();
     
@@ -1993,6 +2015,7 @@ function sendURL(importType, additionalData = {}) {
 
 function createToggleButton() {
     const toggleButton = document.createElement('button');
+    toggleButton.type = 'button';
     toggleButton.className = 'ytp-toggle-button';
     toggleButton.id = 'ytp-toggle-visibility';
     toggleButton.title = buttonsVisible ? T('toggleHide') : T('toggleShow');
@@ -2002,19 +2025,14 @@ function createToggleButton() {
         toggleButton.classList.add('buttons-hidden');
     }
     
+    // A native <button> already handles Enter and Space: a keydown handler
+    // on top of it toggled twice
     toggleButton.addEventListener('click', toggleButtonsVisibility);
     
-    // Keyboard accessibility
-    toggleButton.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            toggleButtonsVisibility();
-        }
-    });
-    
-    // Accessibility
-    toggleButton.setAttribute('aria-label', buttonsVisible ? 'Masquer les boutons YouTube to Premiere' : 'Afficher les boutons YouTube to Premiere');
-    toggleButton.tabIndex = 0;
+    // Disclosure button: says what it does and whether the group is shown
+    toggleButton.setAttribute('aria-label', buttonsVisible ? T('toggleHide') : T('toggleShow'));
+    toggleButton.setAttribute('aria-controls', 'ytp-buttons-container');
+    toggleButton.setAttribute('aria-expanded', String(buttonsVisible));
     
     return toggleButton;
 }
@@ -2029,6 +2047,8 @@ function toggleButtonsVisibility() {
     
     // Update main container
     if (container) {
+        // Folded buttons are invisible: keep them out of Tab and screen readers
+        container.inert = !buttonsVisible;
         if (buttonsVisible) {
             container.classList.remove('hidden');
             if (mainContainer) mainContainer.classList.remove('buttons-collapsed');
@@ -2044,12 +2064,14 @@ function toggleButtonsVisibility() {
             toggleButton.classList.remove('buttons-hidden');
             setToggleIcon(toggleButton, true);
             toggleButton.title = T('toggleHide');
-            toggleButton.setAttribute('aria-label', 'Masquer les boutons YouTube to Premiere');
+            toggleButton.setAttribute('aria-label', T('toggleHide'));
+            toggleButton.setAttribute('aria-expanded', 'true');
         } else {
             toggleButton.classList.add('buttons-hidden');
             setToggleIcon(toggleButton, false);
             toggleButton.title = T('toggleShow');
-            toggleButton.setAttribute('aria-label', 'Afficher les boutons YouTube to Premiere');
+            toggleButton.setAttribute('aria-label', T('toggleShow'));
+            toggleButton.setAttribute('aria-expanded', 'false');
         }
     }
     
@@ -2380,6 +2402,7 @@ function addButtons() {
             
             if (!buttonsVisible) {
                 buttonsContainer.classList.add('hidden');
+                buttonsContainer.inert = true;
                 mainContainer.classList.add('buttons-collapsed');
             }
             

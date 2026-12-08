@@ -162,5 +162,16 @@ class TestExtension:
         # answered with the user's session cookies
         assert "addEventListener('message'" not in self._read(browser, 'content.js')
 
+    @pytest.mark.parametrize('browser', BROWSERS)
+    def test_buttons_are_native_and_accessible(self, browser):
+        src = self._read(browser, 'content.js')
+        # Native buttons already answer Enter and Space: a keydown handler on
+        # top of that once toggled the bar twice per key press
+        assert "createElement('button')" in src and "type = 'button'" in src
+        assert "addEventListener('keydown'" not in src
+        assert "setAttribute('aria-expanded'" in src and 'inert' in src
+        assert "setAttribute('focusable', 'false')" in src or "setAttribute('focusable','false')" in src
+        assert ':focus-visible' in src
+
     def test_chrome_and_firefox_share_sites_js(self):
         assert self._read('Chrome', 'sites.js') == self._read('Firefox', 'sites.js')
