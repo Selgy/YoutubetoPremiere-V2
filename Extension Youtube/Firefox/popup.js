@@ -4,7 +4,8 @@ console.log('YTP Popup: Script loaded');
 // Download URLs for application installation
 const DOWNLOAD_URLS = {
     windows: 'https://github.com/Selgy/YoutubetoPremiere-V2/releases/latest/download/YouTubetoPremiere-Setup.exe',
-    mac: 'https://github.com/Selgy/YoutubetoPremiere-V2/releases/latest/download/YouTubetoPremiere-macOS.pkg',
+    // The package is not signed with Apple, macOS blocks a direct download
+    mac: 'https://github.com/Selgy/YoutubetoPremiere-V2/blob/main/docs/INSTALL-MAC.md',
     github: 'https://github.com/Selgy/YoutubetoPremiere-V2/releases/latest',
     chromeStore: 'https://chromewebstore.google.com/detail/youtube-to-premiere-pro-v/fnhpeiohcfobchjffmgfdeobphhmaibb'
 };
@@ -280,7 +281,7 @@ async function checkForExtensionUpdates() {
                 if (os === 'windows') {
                     downloadUrl = `https://github.com/Selgy/YoutubetoPremiere-V2/releases/download/v${latestVersion}/YouTubetoPremiere-Setup.exe`;
                 } else if (os === 'mac') {
-                    downloadUrl = `https://github.com/Selgy/YoutubetoPremiere-V2/releases/download/v${latestVersion}/YouTubetoPremiere-macOS.pkg`;
+                    downloadUrl = DOWNLOAD_URLS.mac;
                 } else {
                     // No download for unsupported OS
                     console.warn(`⚠️ YTP Popup: Unsupported OS for direct download: ${os}`);
