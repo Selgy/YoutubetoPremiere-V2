@@ -192,21 +192,8 @@ function promptUserLogin() {
 
 
 // Handle YouTube cookies requests from settings panel (legacy - si nécessaire)
-window.addEventListener('message', async (event) => {
-    
-    if (event.data.type === 'REQUEST_YOUTUBE_COOKIES' && event.data.source === 'YTP_SETTINGS') {
-        console.log('YTP: Processing YouTube cookies request');
-        
-        const cookiesData = await getCookiesForServer();
-        
-        // Send cookies back to settings panel
-        window.postMessage({
-            type: 'YOUTUBE_COOKIES_RESPONSE',
-            cookies: cookiesData.cookies,
-            error: cookiesData.error
-        }, '*');
-    }
-});
+// No window 'message' listener here: any script on the page can post to
+// it, and one used to answer with the user's Google session cookies.
 
 // Add styles to the document
 const styleSheet = document.createElement("style");
@@ -284,8 +271,8 @@ styleSheet.textContent = `
         align-items: center !important;
         justify-content: center !important;
         flex: 0 0 auto !important;
-        width: 32px !important;
-        height: 32px !important;
+        width: 33px !important;
+        height: 33px !important;
         margin: 0 !important;
         padding: 0 !important;
         border-radius: 50% !important;
@@ -336,13 +323,20 @@ styleSheet.textContent = `
 
     /* Action buttons */
     #ytp-floating-container .import-button {
+        all: unset;
+        box-sizing: border-box !important;
+        -webkit-appearance: none !important;
+        appearance: none !important;
+        text-align: center !important;
         position: relative !important;
         display: inline-flex !important;
         align-items: center !important;
         justify-content: center !important;
         flex: 0 0 auto !important;
         min-width: 92px !important;
-        height: 32px !important;
+        /* Odd heights: the middle then falls inside a pixel row, so a 1px
+           stroke (the bar of the e) can sit right on it */
+        height: 33px !important;
         margin: 0 !important;
         padding: 0 14px !important;
         border: none !important;
@@ -375,25 +369,52 @@ styleSheet.textContent = `
         box-shadow: 0 0 0 2px var(--ytp-surface), 0 0 0 4px var(--ytp-accent) !important;
     }
 
+    /* The label is a block trimmed to the lowercase letters (text-box), so
+       the button's middle runs through the bar of the e, whatever the font:
+       Segoe UI on Windows and SF on macOS place letters differently in their
+       line box. */
     #ytp-floating-container .import-button .progress-text {
-        display: inline-flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        gap: 6px !important;
+        display: block !important;
         max-width: 100% !important;
-        height: 100% !important;
         overflow: hidden !important;
         text-overflow: ellipsis !important;
         white-space: nowrap !important;
         line-height: 1 !important;
-        /* The font's line box puts capitals 1.5px below the middle (measured
-           on Segoe UI): lift the whole label, then put the icon back */
-        padding-bottom: 2.5px !important;
+        text-box: trim-both ex alphabetic !important;
+        /* Room for the icon, taller than the letters: overflow would clip it */
+        padding: 0.4em 0 !important;
         transition: opacity 0.15s ease !important;
     }
 
+    /* Icon centred on the same line */
     #ytp-floating-container .import-button .progress-text .button-icon {
-        transform: translateY(0.75px) !important;
+        display: inline-block !important;
+        margin-right: 0.46em !important;
+        vertical-align: calc(0.5ex - 8.5px) !important;
+    }
+
+    /* Measured: at these font sizes the e bar rounds one pixel above the middle */
+    #ytp-floating-container .ytp-main-container.mini .import-button .progress-text,
+    #ytp-floating-container .ytp-main-container.large .import-button .progress-text {
+        position: relative !important;
+        top: 1px !important;
+    }
+
+    #ytp-floating-container .ytp-main-container.mini .import-button .progress-text .button-icon,
+    #ytp-floating-container .ytp-main-container.large .import-button .progress-text .button-icon {
+        position: relative !important;
+        top: -1px !important; /* undo the label's 1px shift above */
+    }
+
+    #ytp-floating-container .ytp-main-container.mini .import-button .progress-text .button-icon {
+        vertical-align: calc(0.5ex - 7.5px) !important;
+    }
+
+    /* Browsers without text-box (Firefox): measured lift for common fonts */
+    @supports not (text-box: trim-both ex alphabetic) {
+        #ytp-floating-container .import-button .progress-text {
+            padding: 0.4em 0 calc(0.4em + 4px) !important;
+        }
     }
 
     #ytp-floating-container .import-button .progress-value {
@@ -405,13 +426,13 @@ styleSheet.textContent = `
         align-items: center !important;
         justify-content: center !important;
         flex: 0 0 auto !important;
-        width: 16px !important;
-        height: 16px !important;
+        width: 17px !important;
+        height: 17px !important;
     }
 
     #ytp-floating-container .ytp-toggle-button .button-icon {
-        width: 18px !important;
-        height: 18px !important;
+        width: 19px !important;
+        height: 19px !important;
     }
 
     #ytp-floating-container .button-icon svg {
@@ -526,17 +547,26 @@ styleSheet.textContent = `
     }
 
     /* Sizes chosen in the popup */
-    #ytp-floating-container .ytp-main-container.compact .import-button { height: 28px !important; min-width: 80px !important; font-size: 12px !important; padding: 0 12px !important; }
-    #ytp-floating-container .ytp-main-container.compact .ytp-toggle-button { width: 28px !important; height: 28px !important; }
-    #ytp-floating-container .ytp-main-container.mini .import-button { height: 26px !important; min-width: 70px !important; font-size: 11px !important; padding: 0 10px !important; }
-    #ytp-floating-container .ytp-main-container.mini .ytp-toggle-button { width: 26px !important; height: 26px !important; }
-    #ytp-floating-container .ytp-main-container.mini .button-icon { width: 14px !important; height: 14px !important; }
+    #ytp-floating-container .ytp-main-container.large { padding: 5px !important; gap: 5px !important; }
+    #ytp-floating-container .ytp-main-container.large .ytp-buttons-container { gap: 5px !important; }
+    #ytp-floating-container .ytp-main-container.large .import-button { height: 41px !important; min-width: 112px !important; font-size: 15px !important; padding: 0 18px !important; }
+    #ytp-floating-container .ytp-main-container.large .ytp-toggle-button { width: 41px !important; height: 41px !important; }
+    #ytp-floating-container .ytp-main-container.large .button-icon { width: 19px !important; height: 19px !important; }
+    #ytp-floating-container .ytp-main-container.large .ytp-toggle-button .button-icon { width: 21px !important; height: 21px !important; }
+    #ytp-floating-container .ytp-main-container.large .import-button .progress-text .button-icon { vertical-align: calc(0.5ex - 9.5px) !important; }
+    #ytp-floating-container .ytp-main-container.compact .import-button { height: 29px !important; min-width: 80px !important; font-size: 12px !important; padding: 0 12px !important; }
+    #ytp-floating-container .ytp-main-container.compact .ytp-toggle-button { width: 29px !important; height: 29px !important; }
+    #ytp-floating-container .ytp-main-container.mini .import-button { height: 27px !important; min-width: 70px !important; font-size: 11px !important; padding: 0 10px !important; }
+    #ytp-floating-container .ytp-main-container.mini .ytp-toggle-button { width: 27px !important; height: 27px !important; }
+    #ytp-floating-container .ytp-main-container.mini .button-icon { width: 15px !important; height: 15px !important; }
     #ytp-floating-container .ytp-main-container.micro .import-button,
-    #ytp-floating-container .ytp-main-container.icon-only .import-button { min-width: 0 !important; width: 30px !important; height: 30px !important; padding: 0 !important; font-size: 0 !important; }
+    #ytp-floating-container .ytp-main-container.icon-only .import-button { min-width: 0 !important; width: 31px !important; height: 31px !important; padding: 0 !important; font-size: 0 !important; }
     #ytp-floating-container .ytp-main-container.micro .progress-text,
-    #ytp-floating-container .ytp-main-container.icon-only .progress-text { gap: 0 !important; }
+    #ytp-floating-container .ytp-main-container.icon-only .progress-text { overflow: visible !important; padding: 0 !important; }
+    #ytp-floating-container .ytp-main-container.micro .import-button .progress-text .button-icon,
+    #ytp-floating-container .ytp-main-container.icon-only .import-button .progress-text .button-icon { margin: 0 !important; vertical-align: middle !important; }
     #ytp-floating-container .ytp-main-container.micro .ytp-toggle-button,
-    #ytp-floating-container .ytp-main-container.icon-only .ytp-toggle-button { width: 30px !important; height: 30px !important; }
+    #ytp-floating-container .ytp-main-container.icon-only .ytp-toggle-button { width: 31px !important; height: 31px !important; }
 
     @keyframes ytp-spin { to { transform: rotate(360deg); } }
     @keyframes ytp-ripple { to { transform: scale(4); opacity: 0; } }
@@ -597,6 +627,7 @@ styleSheet.textContent = `
     }
 
     .ytp-notification-close {
+        all: unset;
         cursor: pointer;
         border-radius: 50%;
         font-size: 14px;
@@ -607,6 +638,11 @@ styleSheet.textContent = `
         justify-content: center;
         opacity: 0.7;
         transition: background-color 0.15s ease, opacity 0.15s ease;
+    }
+
+    .ytp-notification-close:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 2px;
     }
 
     .ytp-notification-close:hover {
@@ -635,6 +671,7 @@ const YTP_ICONS = {
                   'M20 4 8.12 15.88', 'M14.47 14.48 20 20', 'M8.12 8.12 12 12'],
     music_note: ['M9 18V5l12-2v13', 'M6 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6z', 'M18 13a3 3 0 1 0 0 6a3 3 0 1 0 0-6z'],
     visibility: ['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z', 'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z'],
+    check: ['M20 6 9 17l-5-5'],
     visibility_off: ['M9.88 9.88a3 3 0 1 0 4.24 4.24', 'M10.73 5.08A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.67 2.68',
                      'M6.61 6.61A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.39-1.61', 'M2 2l20 20'],
 };
@@ -645,6 +682,7 @@ function setButtonIcon(el, name) {
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
     for (const d of YTP_ICONS[name] || []) {
         const path = document.createElementNS(SVG_NS, 'path');
         path.setAttribute('d', d);
@@ -683,6 +721,8 @@ function disableAllButtons() {
         // Don't disable the button that's currently importing (it needs to show progress)
         if (!button.classList.contains('importing') && !button.classList.contains('loading')) {
             button.classList.add('disabled');
+            // aria-disabled, not disabled: the button keeps its focus
+            button.setAttribute('aria-disabled', 'true');
             button.style.pointerEvents = 'none';
             button.style.opacity = '0.6';
         }
@@ -694,6 +734,7 @@ function enableAllButtons() {
     const buttons = document.querySelectorAll('.import-button');
     buttons.forEach(button => {
         button.classList.remove('disabled');
+        button.removeAttribute('aria-disabled');
         button.style.pointerEvents = 'auto';
         button.style.opacity = '1';
     });
@@ -1236,7 +1277,7 @@ function initializeSocket() {
                 const progressText = button.querySelector('.progress-text');
                 if (progressText) {
                     console.log('📊 [PROCESSING] Updating progress text with message:', data.message);
-                    progressText.innerHTML = '';
+                    progressText.textContent = '';
                     
                     const icon = document.createElement('span');
                     icon.className = 'button-icon';
@@ -1413,6 +1454,26 @@ function updateProgressSafely(data) {
 }
 
 // Enhanced updateProgress function with better error handling
+// Gives up when the server has said nothing for 5 minutes. Every progress
+// event re-arms it, so a long download is not cut off while it still advances.
+const IMPORT_SILENCE_TIMEOUT_MS = 300000;
+
+function armImportTimeout(button, buttonType) {
+    if (button.importTimeout) clearTimeout(button.importTimeout);
+    button.importTimeout = setTimeout(() => {
+        button.importTimeout = null;
+        console.warn('YTP: no news from the server for 5 minutes:', buttonType);
+        button.classList.remove('importing', 'loading');
+        button.classList.add('failure');
+        buttonStates[buttonType].isimporting = false;
+        enableAllButtons();
+        showNotification(T('timeout'), 'error');
+        setTimeout(() => {
+            resetButtonState(button);
+        }, 3000);
+    }, IMPORT_SILENCE_TIMEOUT_MS);
+}
+
 function updateProgress(data) {
     try {
         const buttonType = data.type === 'full' ? 'premiere' : data.type;
@@ -1423,6 +1484,7 @@ function updateProgress(data) {
         );
 
         if (button) {
+            if (button.importTimeout) armImportTimeout(button, buttonType);
             // Ensure button is in importing state when receiving progress
             if (!button.classList.contains('importing')) {
                 button.classList.remove('loading');
@@ -1433,7 +1495,7 @@ function updateProgress(data) {
             const progressText = button.querySelector('.progress-text');
             if (progressText) {
                 // Clear content and re-add icon with progress
-                progressText.innerHTML = '';
+                progressText.textContent = '';
                 
                 const icon = document.createElement('span');
                 icon.className = 'button-icon';
@@ -1536,7 +1598,10 @@ function createRipple(event, button) {
 }
 
 function createButton(id, text, onClick) {
-    const button = document.createElement('div');
+    // A real <button>: focusable, Enter/Space and screen readers for free.
+    // Its visible text is its accessible name; the icons are hidden from AT.
+    const button = document.createElement('button');
+    button.type = 'button';
     button.className = 'import-button';
     button.id = id;
     button.dataset.originalText = text;
@@ -1567,9 +1632,12 @@ function createButton(id, text, onClick) {
     spinnerContainer.appendChild(loadingSpinner);
     button.appendChild(spinnerContainer);
 
-    const cancelButton = document.createElement('div');
+    // Mouse overlay shown while importing; from the keyboard, activating the
+    // button itself cancels (see the click handler below)
+    const cancelButton = document.createElement('span');
     cancelButton.className = 'cancel-button';
-    cancelButton.innerHTML = '✕';
+    cancelButton.setAttribute('aria-hidden', 'true');
+    cancelButton.textContent = '✕';
     cancelButton.addEventListener('click', (e) => {
         e.stopPropagation();
         e.preventDefault(); // Prevent any default behavior
@@ -1621,18 +1689,14 @@ function createButton(id, text, onClick) {
 
     // Enhanced click handler with ripple effect
     button.addEventListener('click', (e) => {
+        if (button.getAttribute('aria-disabled') === 'true') return;
+        // Keyboard activation (detail 0) while importing: cancel, like the overlay
+        if (e.detail === 0 && buttonStates[button.dataset.type].isimporting) {
+            cancelButton.click();
+            return;
+        }
         createRipple(e, button);
         onClick();
-    });
-
-    // Add keyboard accessibility
-    button.tabIndex = 0;
-    button.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            createRipple(e, button);
-            onClick();
-        }
     });
 
     return button;
@@ -1666,7 +1730,7 @@ function resetButtonState(button) {
         const progressText = btn.querySelector('.progress-text');
         if (progressText) {
             // Clear current content
-            progressText.innerHTML = '';
+            progressText.textContent = '';
             
             // Re-add icon
             const icon = document.createElement('span');
@@ -1700,9 +1764,12 @@ function showNotification(message, type = 'info', duration = 5000) {
 
     const notification = document.createElement('div');
     notification.className = `ytp-notification ${type}`;
+    // Read out by screen readers; errors interrupt, the rest waits
+    notification.setAttribute('role', type === 'error' ? 'alert' : 'status');
     
     const icon = document.createElement('span');
     icon.className = 'ytp-notification-icon';
+    icon.setAttribute('aria-hidden', 'true');
     icon.textContent = type === 'error' ? '⚠️' : 
                       type === 'warning' ? '⚠️' : 
                       type === 'success' ? '✓' : 'ℹ️';
@@ -1711,8 +1778,10 @@ function showNotification(message, type = 'info', duration = 5000) {
     content.className = 'ytp-notification-content';
     content.textContent = message;
     
-    const closeButton = document.createElement('span');
+    const closeButton = document.createElement('button');
+    closeButton.type = 'button';
     closeButton.className = 'ytp-notification-close';
+    closeButton.setAttribute('aria-label', T('close'));
     closeButton.textContent = '✕';
     closeButton.onclick = () => notification.remove();
     
@@ -1856,18 +1925,7 @@ function sendURL(importType, additionalData = {}) {
             // Disable all buttons during import
             disableAllButtons();
                 
-                // Add timeout to prevent infinite loading (5 minutes)
-                button.importTimeout = setTimeout(() => {
-                    console.warn('YTP: import timeout reached for', buttonType);
-                    button.classList.remove('importing', 'loading');
-                    button.classList.add('failure');
-                    buttonStates[buttonType].isimporting = false;
-                    enableAllButtons(); // Re-enable all buttons on timeout
-                    showNotification(T('timeout'), 'error');
-                    setTimeout(() => {
-                        resetButtonState(button);
-                    }, 3000);
-                }, 300000); // 5 minutes timeout
+                armImportTimeout(button, buttonType);
             
             // The video's own URL (sites.js), read when the button was clicked
             const currentVideoUrl = pageVideoUrl;
@@ -1922,6 +1980,11 @@ function sendURL(importType, additionalData = {}) {
                     });
                 })
                 .then(response => {
+                    // The background script turns a network failure into
+                    // { ok: false, error } with no server answer
+                    if (!response.ok && response.data === undefined) {
+                        throw new Error('Failed to fetch');
+                    }
                     const data = response.data || {};
                     return { status: response.status || 200, data: data };
                 })
@@ -1933,7 +1996,7 @@ function sendURL(importType, additionalData = {}) {
                     }
                     // Accept both 200 (OK) and 202 (Accepted) status codes
                     if (status !== 200 && status !== 202) {
-                        throw new Error(data.error || 'Échec du traitement de la vidéo');
+                        throw new Error(data.error || T('processingFailed'));
                     }
                 })
                 .catch(error => {
@@ -1990,6 +2053,7 @@ function sendURL(importType, additionalData = {}) {
 
 function createToggleButton() {
     const toggleButton = document.createElement('button');
+    toggleButton.type = 'button';
     toggleButton.className = 'ytp-toggle-button';
     toggleButton.id = 'ytp-toggle-visibility';
     toggleButton.title = buttonsVisible ? T('toggleHide') : T('toggleShow');
@@ -1999,19 +2063,14 @@ function createToggleButton() {
         toggleButton.classList.add('buttons-hidden');
     }
     
+    // A native <button> already handles Enter and Space: a keydown handler
+    // on top of it toggled twice
     toggleButton.addEventListener('click', toggleButtonsVisibility);
     
-    // Keyboard accessibility
-    toggleButton.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            toggleButtonsVisibility();
-        }
-    });
-    
-    // Accessibility
-    toggleButton.setAttribute('aria-label', buttonsVisible ? 'Masquer les boutons YouTube to Premiere' : 'Afficher les boutons YouTube to Premiere');
-    toggleButton.tabIndex = 0;
+    // Disclosure button: says what it does and whether the group is shown
+    toggleButton.setAttribute('aria-label', buttonsVisible ? T('toggleHide') : T('toggleShow'));
+    toggleButton.setAttribute('aria-controls', 'ytp-buttons-container');
+    toggleButton.setAttribute('aria-expanded', String(buttonsVisible));
     
     return toggleButton;
 }
@@ -2026,6 +2085,8 @@ function toggleButtonsVisibility() {
     
     // Update main container
     if (container) {
+        // Folded buttons are invisible: keep them out of Tab and screen readers
+        container.inert = !buttonsVisible;
         if (buttonsVisible) {
             container.classList.remove('hidden');
             if (mainContainer) mainContainer.classList.remove('buttons-collapsed');
@@ -2041,12 +2102,14 @@ function toggleButtonsVisibility() {
             toggleButton.classList.remove('buttons-hidden');
             setToggleIcon(toggleButton, true);
             toggleButton.title = T('toggleHide');
-            toggleButton.setAttribute('aria-label', 'Masquer les boutons YouTube to Premiere');
+            toggleButton.setAttribute('aria-label', T('toggleHide'));
+            toggleButton.setAttribute('aria-expanded', 'true');
         } else {
             toggleButton.classList.add('buttons-hidden');
             setToggleIcon(toggleButton, false);
             toggleButton.title = T('toggleShow');
-            toggleButton.setAttribute('aria-label', 'Afficher les boutons YouTube to Premiere');
+            toggleButton.setAttribute('aria-label', T('toggleShow'));
+            toggleButton.setAttribute('aria-expanded', 'false');
         }
     }
     
@@ -2326,15 +2389,21 @@ function checkAvailableSpace() {
         mainContainer.style.visibility = 'visible';
     }
     
-    // Simple responsive check based on viewport width for mobile
-    const viewportWidth = window.innerWidth;
-    mainContainer.classList.remove('compact', 'mini', 'icon-only', 'micro');
-    
-    if (viewportWidth < 600) {
-        mainContainer.classList.add('compact');
-    } else if (viewportWidth < 400) {
-        mainContainer.classList.add('mini');
+    applyButtonSize(mainContainer);
+}
+
+// Stored 'ytp-button-size' values (popup slider order differs, see popup.js)
+const BUTTON_SIZE_CLASSES = ['', 'compact', 'mini', 'micro', 'large'];
+let userButtonSize = 0;
+
+function applyButtonSize(mainContainer) {
+    mainContainer.classList.remove('compact', 'mini', 'icon-only', 'micro', 'large');
+    let sizeClass = BUTTON_SIZE_CLASSES[userButtonSize] || '';
+    // A narrow window gets at least the compact size, without losing the user's choice
+    if (window.innerWidth < 600 && (sizeClass === '' || sizeClass === 'large')) {
+        sizeClass = 'compact';
     }
+    if (sizeClass) mainContainer.classList.add(sizeClass);
 }
 
 function addButtons() {
@@ -2371,6 +2440,7 @@ function addButtons() {
             
             if (!buttonsVisible) {
                 buttonsContainer.classList.add('hidden');
+                buttonsContainer.inert = true;
                 mainContainer.classList.add('buttons-collapsed');
             }
             
@@ -2502,6 +2572,8 @@ function throttledUpdateVisibility() {
     }
 }
 
+let containerCheckPending = false;
+
 // Simple observer to recreate buttons if they're removed
 const setupObservers = () => {
     // Disconnect existing observers first
@@ -2519,11 +2591,19 @@ const setupObservers = () => {
         // Throttled button visibility update to prevent performance issues
         throttledUpdateVisibility();
         
-        // Check if our container was removed and recreate if needed (only on video pages)
-        if (isVideoPage() && (!document.getElementById('ytp-floating-container') || 
-            !document.getElementById('ytp-main-container'))) {
-            setTimeout(addButtons, 100);
-        }
+        // Recreate the bar if the site removed it. Feeds (X, TikTok) mutate
+        // the DOM constantly and isVideoPage() measures every <video> there,
+        // so check at most twice a second.
+        if (containerCheckPending) return;
+        containerCheckPending = true;
+        setTimeout(() => {
+            containerCheckPending = false;
+            if (invalidationHandled || !isExtensionValid) return;
+            if ((!document.getElementById('ytp-floating-container') ||
+                 !document.getElementById('ytp-main-container')) && isVideoPage()) {
+                addButtons();
+            }
+        }, 500);
     });
     
     // Only observe if extension is still valid
@@ -2680,15 +2760,9 @@ function handleTogglePin(pinned) {
 
 function handleUpdateButtonSize(size) {
     const mainContainer = document.getElementById('ytp-main-container');
+    userButtonSize = size >= 0 && size < BUTTON_SIZE_CLASSES.length ? size : 0;
     if (mainContainer) {
-        // Remove all size classes
-        mainContainer.classList.remove('compact', 'mini', 'icon-only', 'micro');
-        
-        // Add appropriate class based on size
-        const sizeClasses = ['', 'compact', 'mini', 'micro'];
-        if (size > 0 && size < sizeClasses.length) {
-            mainContainer.classList.add(sizeClasses[size]);
-        }
+        applyButtonSize(mainContainer);
         
         // Save to storage
         safeStorageSet({ 'ytp-button-size': size.toString() });
@@ -2951,14 +3025,14 @@ function handleimportComplete(data) {
         
         const progressText = button.querySelector('.progress-text');
         if (progressText) {
-            progressText.innerHTML = '';
+            progressText.textContent = '';
             
             const icon = document.createElement('span');
             icon.className = 'button-icon';
-            icon.textContent = 'check';
+            setButtonIcon(icon, 'check');
             
             progressText.appendChild(icon);
-            progressText.appendChild(document.createTextNode('Réussi'));
+            progressText.appendChild(document.createTextNode(T('done')));
         }
         
         // Reset after showing success

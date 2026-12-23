@@ -6,20 +6,10 @@ console.log('YTP: Background script loaded - version ' + chrome.runtime.getManif
 // Firefox compatibility layer
 const extensionAPI = typeof browser !== 'undefined' ? browser : chrome;
 
-// Handle browser action click (Firefox uses browserAction instead of action)
-if (extensionAPI.browserAction) {
-    extensionAPI.browserAction.onClicked.addListener((tab) => {
-        console.log("Extension icon clicked!");
-    });
-} else if (extensionAPI.action) {
-    extensionAPI.action.onClicked.addListener((tab) => {
-        console.log("Extension icon clicked!");
-    });
-}
-
 // Handle messages from content scripts
 extensionAPI.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    console.log('YTP: Background script received message:', message);
+    // Not the whole message: it can hold cookies
+    console.log('YTP: Background script received message:', message.type);
     
     // TikTok, Instagram, X, Dailymotion: that site's cookies, so yt-dlp sees
     // what the logged-in user sees (Instagram serves no sound otherwise)
@@ -57,21 +47,54 @@ extensionAPI.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return true; // Keep the message channel open for async response
     }
     
-    if (message.action === 'sendURL') {
-        extensionAPI.tabs.query({ active: true, currentWindow: true })
-            .then(function (tabs) {
-                let url = tabs[0].url;
-                return fetch('http://localhost:17845/send-url', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ url: url })
-                });
-            })
-            .then(response => response.json()) // Assuming your server returns JSON
-            .then(data => console.log(data))
-            .catch(error => console.error('Error:', error));
+    // Handle generic localhost fetch requests from content scripts
+    if (message.type === 'FETCH_LOCALHOST') {
+        console.log('YTP: Processing FETCH_LOCALHOST request:', message.url);
+        // A path on the local server only: '@host' or '//host' would leave it
+        if (typeof message.url !== 'string' || !/^\/[A-Za-z0-9_\-\/?=&.%]*$/.test(message.url)) {
+            sendResponse({ success: false, ok: false, status: 400, error: 'Invalid local path' });
+            return true;
+        }
+        const fetchOptions = message.options || { method: 'GET' };
+        const timeout = message.timeout || 5000;
+        
+        // Create AbortController for timeout (more compatible than AbortSignal.timeout)
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), timeout);
+        
+        fetch(`http://localhost:17845${message.url}`, {
+            ...fetchOptions,
+            signal: controller.signal
+        })
+        .then(async response => {
+            clearTimeout(timeoutId);
+            const contentType = response.headers.get('content-type');
+            let data;
+            
+            if (contentType && contentType.includes('application/json')) {
+                data = await response.json();
+            } else {
+                data = await response.text();
+            }
+            
+            sendResponse({ 
+                success: response.ok, 
+                status: response.status,
+                data: data,
+                ok: response.ok
+            });
+        })
+        .catch(error => {
+            clearTimeout(timeoutId);
+            console.log('YTP: Localhost fetch failed:', error.message);
+            sendResponse({ 
+                success: false, 
+                error: error.message,
+                ok: false,
+                status: error.name === 'AbortError' ? 408 : 500
+            });
+        });
+        return true; // Keep message channel open for async response
     }
 });
 

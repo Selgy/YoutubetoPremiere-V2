@@ -142,5 +142,36 @@ class TestExtension:
         assert 'supportsClip: true' in self._read(browser, 'sites.js').split('const tiktok')[0]
         assert self._read(browser, 'sites.js').count('supportsClip: false') == 4
 
+    @pytest.mark.parametrize('browser', BROWSERS)
+    def test_every_message_content_sends_has_a_handler(self, browser):
+        # Firefox once lacked FETCH_LOCALHOST: every server call failed silently
+        # YTP_CONTENT_MESSAGE goes to the popup, not the background script
+        sent = set(re.findall(r"type: '([A-Z_]+)'", self._read(browser, 'content.js'))) - {'YTP_CONTENT_MESSAGE'}
+        handled = set(re.findall(r"message\.type === '([A-Z_]+)'", self._read(browser, 'background.js')))
+        assert {'FETCH_LOCALHOST', 'GET_YOUTUBE_COOKIES', 'GET_SITE_COOKIES'} <= sent
+        assert sent <= handled, sorted(sent - handled)
+
+    @pytest.mark.parametrize('browser', BROWSERS)
+    def test_local_fetch_only_reaches_local_paths(self, browser):
+        src = self._read(browser, 'background.js')
+        assert "Invalid local path" in src
+
+    @pytest.mark.parametrize('browser', BROWSERS)
+    def test_page_scripts_cannot_talk_to_the_content_script(self, browser):
+        # Any script on the page can post to window: a listener there once
+        # answered with the user's session cookies
+        assert "addEventListener('message'" not in self._read(browser, 'content.js')
+
+    @pytest.mark.parametrize('browser', BROWSERS)
+    def test_buttons_are_native_and_accessible(self, browser):
+        src = self._read(browser, 'content.js')
+        # Native buttons already answer Enter and Space: a keydown handler on
+        # top of that once toggled the bar twice per key press
+        assert "createElement('button')" in src and "type = 'button'" in src
+        assert "addEventListener('keydown'" not in src
+        assert "setAttribute('aria-expanded'" in src and 'inert' in src
+        assert "setAttribute('focusable', 'false')" in src or "setAttribute('focusable','false')" in src
+        assert ':focus-visible' in src
+
     def test_chrome_and_firefox_share_sites_js(self):
         assert self._read('Chrome', 'sites.js') == self._read('Firefox', 'sites.js')

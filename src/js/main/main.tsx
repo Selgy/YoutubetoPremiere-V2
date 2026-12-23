@@ -12,6 +12,11 @@ declare const window: Window & {
   __adobe_cep__: any;
 };
 
+// macOS blocks our package when a browser downloads it (not signed with Apple)
+const MAC_GUIDE_URL = 'https://github.com/Selgy/YoutubetoPremiere-V2/blob/main/docs/INSTALL-MAC.md';
+const updateLink = (info: { os_type?: string; download_url?: string }): string =>
+  info.os_type === 'mac_arm64' ? MAC_GUIDE_URL : info.download_url || '';
+
 // Get the local IP address from the server
 const getLocalIP = async () => {
   const possibleAddresses = ['localhost', '127.0.0.1'];
@@ -384,7 +389,7 @@ const Main = () => {
     if (updateAvailable && updateInfo) {
       setShowUpdateModal(true);
     } else if (updateInfo?.download_url) {
-      openLinkInBrowser(updateInfo.download_url);
+      openLinkInBrowser(updateLink(updateInfo));
     }
   };
 
@@ -940,9 +945,11 @@ const Main = () => {
             <div className="mt-4 space-y-1.5">
               {[
                 { icon: 'close', text: 'Close Premiere Pro' },
-                { icon: 'download', text: 'Click Download — the installer will open in your browser' },
+                { icon: 'download', text: updateInfo?.os_type === 'mac_arm64'
+                    ? 'Click Open guide — it opens in your browser'
+                    : 'Click Download — the installer will open in your browser' },
                 { icon: 'install_desktop', text: updateInfo?.os_type === 'mac_arm64'
-                    ? 'Run the .pkg — enter your Mac password when prompted'
+                    ? 'Paste the command from the guide into Terminal'
                     : 'Run the .exe — accept the UAC prompt' },
                 { icon: 'play_circle', text: 'Reopen Premiere Pro' },
               ].map((step, i) => (
@@ -962,13 +969,13 @@ const Main = () => {
               </button>
               <button
                 onClick={() => {
-                  if (updateInfo?.download_url) openLinkInBrowser(updateInfo.download_url);
+                  if (updateInfo?.download_url) openLinkInBrowser(updateLink(updateInfo));
                   setShowUpdateModal(false);
                 }}
                 className="flex-1 btn flex items-center justify-center gap-2"
               >
                 <span className="material-symbols-outlined text-sm">download</span>
-                <span>Download</span>
+                <span>{updateInfo?.os_type === 'mac_arm64' ? 'Open guide' : 'Download'}</span>
               </button>
             </div>
           </div>
